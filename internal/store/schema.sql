@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   completed_at    INTEGER,
   queue_position  INTEGER NOT NULL DEFAULT 0,
   phase           TEXT NOT NULL DEFAULT 'queued',
-  phase_started_at INTEGER
+  phase_started_at INTEGER,
+  overwrite_allowed INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS mediathek_items (

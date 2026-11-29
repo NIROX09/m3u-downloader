@@ -17,6 +17,7 @@ import (
 	"github.com/Thiritin/m3u-downloader/internal/downloader"
 	"github.com/Thiritin/m3u-downloader/internal/nas"
 	"github.com/Thiritin/m3u-downloader/internal/pause"
+	"github.com/Thiritin/m3u-downloader/internal/plex"
 	"github.com/Thiritin/m3u-downloader/internal/remux"
 	"github.com/Thiritin/m3u-downloader/internal/store"
 )
@@ -380,7 +381,8 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 	if processingRoot == "" {
 		processingRoot = root
 	}
-	if w.NoOverwrite {
+	overwriteAllowed := job.Source == store.SourceMediathek && job.OverwriteAllowed
+	if w.NoOverwrite && !overwriteAllowed {
 		if _, err := os.Lstat(job.DestPath); err == nil {
 			return errPermanent{fmt.Errorf("destination already exists: %s", job.DestPath)}
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -423,7 +425,7 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 		if err := os.MkdirAll(filepath.Dir(job.DestPath), 0o755); err != nil {
 			return errDestinationUnavailable{fmt.Errorf("mkdir final destination: %w", err)}
 		}
-		if err := w.copyFinalFile(ctx, tempDest, job.DestPath); err != nil {
+		if err := w.copyFinalFile(ctx, tempDest, job.DestPath, overwriteAllowed); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return errPermanent{fmt.Errorf("destination already exists: %s", job.DestPath)}
 			}
@@ -516,7 +518,7 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 	if err := os.MkdirAll(filepath.Dir(job.DestPath), 0o755); err != nil {
 		return errDestinationUnavailable{fmt.Errorf("mkdir final destination: %w", err)}
 	}
-	if err := w.copyFinalFile(ctx, tempDest, job.DestPath); err != nil {
+	if err := w.copyFinalFile(ctx, tempDest, job.DestPath, overwriteAllowed); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return errPermanent{fmt.Errorf("destination already exists: %s", job.DestPath)}
 		}
@@ -535,11 +537,21 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 	return nil
 }
 
-func (w *Worker) copyFinalFile(ctx context.Context, src, dst string) error {
-	if w.NoOverwrite {
+func (w *Worker) copyFinalFile(ctx context.Context, src, dst string, overwriteAllowed bool) error {
+	if w.NoOverwrite && !overwriteAllowed {
 		return copyCompletedFileNoOverwrite(ctx, src, dst)
 	}
-	return copyCompletedFile(ctx, src, dst)
+	if err := copyCompletedFile(ctx, src, dst); err != nil {
+		return err
+	}
+	if overwriteAllowed {
+		if legacyPath, ok := plex.LegacyEpisodePartPath(dst); ok {
+			if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove old multipart filename %s: %w", legacyPath, err)
+			}
+		}
+	}
+	return nil
 }
 
 func relativeLibraryPath(root, dest string) (string, error) {
@@ -595,6 +607,16 @@ func copyCompletedFile(ctx context.Context, src, dst string) error {
 		return err
 	}
 	if err := os.Rename(part, dst); err != nil {
+		if _, statErr := os.Lstat(dst); statErr == nil {
+			if removeErr := os.Remove(dst); removeErr != nil {
+				_ = os.Remove(part)
+				return fmt.Errorf("remove existing destination for replacement: %w", removeErr)
+			}
+			if replaceErr := os.Rename(part, dst); replaceErr != nil {
+				return fmt.Errorf("install replacement after removing existing destination: %w", replaceErr)
+			}
+			return nil
+		}
 		_ = os.Remove(part)
 		return err
 	}

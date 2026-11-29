@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/Thiritin/m3u-downloader/internal/mediathek"
+	"github.com/Thiritin/m3u-downloader/internal/plex"
 	"github.com/Thiritin/m3u-downloader/internal/store"
 )
 
@@ -107,6 +110,22 @@ func TestValidateMediathekEpisodeIDs(t *testing.T) {
 	}
 }
 
+func TestMediathekDestinationExistsFindsLegacyMultipartFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "Show - S03E01 - pt1.mkv")
+	legacy, ok := plex.LegacyEpisodePartPath(path)
+	if !ok {
+		t.Fatal("legacy part path was not derived")
+	}
+	if err := os.WriteFile(legacy, []byte("legacy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exists, err := mediathekDestinationExists(path)
+	if err != nil || !exists {
+		t.Fatalf("destination exists = %t, err=%v; want legacy file detected", exists, err)
+	}
+}
+
 func TestFirstMediathekWebsiteURLPrefersZDFVideoPage(t *testing.T) {
 	items := []store.MediathekItemRow{
 		{WebsiteURL: "https://www.zdf.de/serien/die-bergretter/staffeltrailer-neue-folgen-100.html"},
@@ -134,5 +153,69 @@ func TestBuildMediathekSeriesResponseGroupsSplitParts(t *testing.T) {
 	}
 	if episode.Parts[0].PartNumber != 1 || episode.Parts[1].PartNumber != 2 {
 		t.Fatalf("parts are not ordered: %+v", episode.Parts)
+	}
+}
+
+func TestRefreshMediathekSeriesSeparatesSpecialFromSeasonOne(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	items := []store.MediathekItemRow{
+		{ExternalKey: "special", ContentType: "series_episode", Topic: "Testserie", Channel: "ZDF",
+			Title: "Die Zeit, die bleibt - Special (S01/E01)", SeriesTitle: "Testserie", SeasonNumber: 1, EpisodeNumber: 1},
+		{ExternalKey: "episode", ContentType: "series_episode", Topic: "Testserie", Channel: "ZDF",
+			Title: "Das Versprechen (S01/E01)", SeriesTitle: "Testserie", SeasonNumber: 1, EpisodeNumber: 1},
+	}
+	if err := st.UpsertMediathekItems(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		stored, err := st.GetMediathekItemByExternalKey(ctx, item.ExternalKey)
+		if err != nil || stored == nil {
+			t.Fatalf("load seed item %q: item=%+v err=%v", item.ExternalKey, stored, err)
+		}
+		season, episode := 1, 1
+		if err := st.SetMediathekMapping(ctx, stored.ID, "series_episode", "Testserie", &season, &episode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"result":{"results":[
+				{"id":"special","channel":"ZDF","topic":"Testserie","title":"Die Zeit, die bleibt - Special (S01/E01)"},
+				{"id":"episode","channel":"ZDF","topic":"Testserie","title":"Das Versprechen (S01/E01)"}
+			],"queryInfo":{"totalResults":2}},
+			"err":null
+		}`))
+	}))
+	defer api.Close()
+	client, err := mediathek.NewClient(api.URL+"/api/query", api.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{store: st, mediathek: client}
+	refreshed, err := server.refreshMediathekSeries(ctx, "Testserie", "ZDF")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := make(map[string]store.MediathekItemRow, len(refreshed))
+	for _, item := range refreshed {
+		byKey[item.ExternalKey] = item
+	}
+	if got := byKey["special"].SeasonNumber; got != 0 {
+		t.Fatalf("Special season = %d, want Plex season 00; item=%+v", got, byKey["special"])
+	}
+	if got := byKey["episode"].SeasonNumber; got != 1 {
+		t.Fatalf("regular episode season = %d, want 1; item=%+v", got, byKey["episode"])
+	}
+	updated, err := st.GetMediathekItemByExternalKey(ctx, "special")
+	if err != nil || updated == nil || updated.SeasonNumber != 0 || updated.EpisodeNumber != 1 {
+		t.Fatalf("persisted Special mapping = %+v, err=%v", updated, err)
 	}
 }

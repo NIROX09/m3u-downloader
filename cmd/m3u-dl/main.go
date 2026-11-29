@@ -287,22 +287,13 @@ func runWorker(_ []string) error {
 				if item == nil {
 					return "", fmt.Errorf("Mediathek item %d no longer exists", job.SourceID)
 				}
-				candidates := make([]string, 0, 3)
-				for _, candidate := range []string{item.VideoHDURL, item.VideoURL, item.VideoLowURL} {
-					parsed, err := url.ParseRequestURI(candidate)
-					if err == nil && parsed.Host != "" &&
-						(parsed.Scheme == "https" || parsed.Scheme == "http") {
-						candidates = append(candidates, candidate)
-					}
+				videoURL, err := mediathek.PreferredHTTPVideoURL(
+					item.VideoHDURL, item.VideoURL, item.VideoLowURL,
+				)
+				if err != nil {
+					return "", fmt.Errorf("Mediathek item %d: %w", job.SourceID, err)
 				}
-				if len(candidates) == 0 {
-					return "", fmt.Errorf("Mediathek item %d has no supported HTTP video URL", job.SourceID)
-				}
-				candidateIndex := job.Attempts
-				if candidateIndex >= len(candidates) {
-					candidateIndex = len(candidates) - 1
-				}
-				return candidates[candidateIndex], nil
+				return videoURL, nil
 			},
 			Download: func(ctx context.Context, job store.JobRow, streamURL, dest string, progress downloader.ProgressFunc) (bool, error) {
 				downloadHLS := func() error {

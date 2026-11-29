@@ -157,13 +157,32 @@ func (s *Synchronizer) syncSubscription(
 				!strings.EqualFold(strings.TrimSpace(item.SeriesTitle), filter.SeriesTitle) {
 				continue
 			}
+			parsed := ParseEpisodeTitle(item.Topic, item.Title)
+			if parsed.Special {
+				episodeNumber := item.EpisodeNumber
+				if parsed.Numbered {
+					episodeNumber = parsed.EpisodeNumber
+				}
+				var season, episode *int
+				if episodeNumber > 0 {
+					seasonNumber := 0
+					season, episode = &seasonNumber, &episodeNumber
+				}
+				if item.SeasonNumber != 0 || item.EpisodeNumber != episodeNumber {
+					if err := s.Store.SetMediathekMapping(
+						ctx, item.ID, "series_episode", filter.SeriesTitle, season, episode,
+					); err != nil {
+						return fmt.Errorf("save Special mapping for %q: %w", item.ExternalKey, err)
+					}
+					item.SeasonNumber, item.EpisodeNumber = 0, episodeNumber
+				}
+			}
 			kind := "episode"
 			key := store.JobStatusKey(kind, int(item.ID))
 			if statuses[key] != "" {
 				continue
 			}
 			var destPath string
-			parsed := ParseEpisodeTitle(item.Topic, item.Title)
 			if parsed.Numbered {
 				destPath = plex.EpisodePartPath(
 					s.SeriesDir, item.SeriesTitle, parsed.SeasonNumber, parsed.EpisodeNumber, parsed.PartNumber,

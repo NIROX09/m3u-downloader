@@ -255,6 +255,59 @@ func TestCopyCompletedFileNoOverwrite(t *testing.T) {
 	}
 }
 
+func TestCopyFinalFileOverwritesOnlyWhenAllowed(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "replacement.processing")
+	dst := filepath.Join(dir, "library", "movie.mkv")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("replacement"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worker := &Worker{NoOverwrite: true}
+	if err := worker.copyFinalFile(context.Background(), src, dst, true); err != nil {
+		t.Fatalf("confirmed transfer: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "replacement" {
+		t.Fatalf("destination content = %q, want confirmed replacement", got)
+	}
+}
+
+func TestCopyFinalFileReplacesLegacyMultipartName(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "replacement.processing")
+	dst := filepath.Join(dir, "Show - S03E01 - pt1.mkv")
+	legacy := filepath.Join(dir, "Show - S03E01 - part1.mkv")
+	if err := os.WriteFile(src, []byte("replacement"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("existing pt file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("old part file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worker := &Worker{NoOverwrite: true}
+	if err := worker.copyFinalFile(context.Background(), src, dst, true); err != nil {
+		t.Fatalf("confirmed multipart transfer: %v", err)
+	}
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy multipart file still exists; stat error = %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "replacement" {
+		t.Fatalf("new multipart file = %q, err=%v", got, err)
+	}
+}
+
 func TestRelativeLibraryPath_DriveRoot(t *testing.T) {
 	relative, err := relativeLibraryPath(`Y:\`, `Y:\How I Met Your Mother\Season 01\How I Met Your Mother - S01E01.mkv`)
 	if err != nil {

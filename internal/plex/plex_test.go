@@ -49,11 +49,22 @@ func TestEpisodePath(t *testing.T) {
 	}
 }
 
-func TestEpisodePartPathUsesPlexPartSuffix(t *testing.T) {
+func TestEpisodePartPathUsesPlexPTSuffix(t *testing.T) {
 	got := EpisodePartPath("/s", "Die Bergretter", 14, 2, 1)
-	want := filepath.Join("/s", "Die Bergretter", "Season 14", "Die Bergretter - S14E02 - part1.mkv")
+	want := filepath.Join("/s", "Die Bergretter", "Season 14", "Die Bergretter - S14E02 - pt1.mkv")
 	if got != want {
 		t.Fatalf("EpisodePartPath() = %q, want %q", got, want)
+	}
+}
+
+func TestLegacyEpisodePartPath(t *testing.T) {
+	got, ok := LegacyEpisodePartPath(filepath.Join("Season 03", "Show - S03E01 - pt2.mkv"))
+	want := filepath.Join("Season 03", "Show - S03E01 - part2.mkv")
+	if !ok || got != want {
+		t.Fatalf("LegacyEpisodePartPath() = %q, %t; want %q, true", got, ok, want)
+	}
+	if _, ok := LegacyEpisodePartPath(filepath.Join("Season 03", "Show - S03E01.mkv")); ok {
+		t.Fatal("ordinary episode was treated as a multipart episode")
 	}
 }
 

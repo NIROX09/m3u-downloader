@@ -1,6 +1,10 @@
 package mediathek
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+)
 
 func MapEntry(entry SearchEntry, raw json.RawMessage) Item {
 	return Item{
@@ -29,4 +33,15 @@ func (item Item) PreferredVideoURL() string {
 		}
 	}
 	return ""
+}
+
+func PreferredHTTPVideoURL(videoHDURL, videoURL, videoLowURL string) (string, error) {
+	for _, candidate := range []string{videoHDURL, videoURL, videoLowURL} {
+		parsed, err := url.ParseRequestURI(candidate)
+		if err == nil && parsed.Host != "" &&
+			(parsed.Scheme == "https" || parsed.Scheme == "http") {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("no supported HTTP video URL")
 }

@@ -282,6 +282,77 @@ func TestJobHTTPActions(t *testing.T) {
 	}
 }
 
+func TestMediathekFailedRedownloadHTTPRequiresConfirmation(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	completedID, err := st.EnqueueSourceJob(ctx, store.SourceMediathek, "vod", 602, "movie", "/movies/Film.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteJob(ctx, completedID); err != nil {
+		t.Fatal(err)
+	}
+	failedID, err := st.EnqueueSourceJob(ctx, store.SourceMediathek, "vod", 602, "movie", "/movies/Film.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FailJob(ctx, failedID, "destination already exists: /movies/Film.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(st, nil, catalog.EnqueueConfig{}).Handler(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	failedResponse := httptest.NewRecorder()
+	handler.ServeHTTP(failedResponse, httptest.NewRequest(http.MethodGet, "/api/jobs?status=failed", nil))
+	var failedJobs struct {
+		Jobs []struct {
+			HasCompletedDownload bool `json:"has_completed_download"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal(failedResponse.Body.Bytes(), &failedJobs); err != nil {
+		t.Fatal(err)
+	}
+	if failedResponse.Code != http.StatusOK || len(failedJobs.Jobs) != 1 || !failedJobs.Jobs[0].HasCompletedDownload {
+		t.Fatalf("failed job response = %d, %+v", failedResponse.Code, failedJobs)
+	}
+
+	request := httptest.NewRequest(http.MethodPost,
+		"/api/jobs/"+strconv.FormatInt(failedID, 10)+"/request-redownload", nil)
+	request.SetPathValue("id", strconv.FormatInt(failedID, 10))
+	requestResponse := httptest.NewRecorder()
+	handler.ServeHTTP(requestResponse, request)
+	if requestResponse.Code != http.StatusOK {
+		t.Fatalf("request re-download status = %d: %s", requestResponse.Code, requestResponse.Body.String())
+	}
+	job, err := st.ListJobs(ctx, "pending")
+	if err != nil || len(job) != 1 || job[0].ID != failedID ||
+		job[0].Phase != "awaiting_confirmation" || job[0].OverwriteAllowed {
+		t.Fatalf("unconfirmed re-download = %+v, err=%v", job, err)
+	}
+
+	confirm := httptest.NewRequest(http.MethodPost,
+		"/api/jobs/"+strconv.FormatInt(failedID, 10)+"/confirm-redownload", nil)
+	confirm.SetPathValue("id", strconv.FormatInt(failedID, 10))
+	confirmResponse := httptest.NewRecorder()
+	handler.ServeHTTP(confirmResponse, confirm)
+	if confirmResponse.Code != http.StatusOK {
+		t.Fatalf("confirm re-download status = %d: %s", confirmResponse.Code, confirmResponse.Body.String())
+	}
+	job, err = st.ListJobs(ctx, "pending")
+	if err != nil || len(job) != 1 || !job[0].OverwriteAllowed {
+		t.Fatalf("confirmed re-download = %+v, err=%v", job, err)
+	}
+}
+
 func TestMediathekSubscriptionRoutes(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {

@@ -500,6 +500,8 @@ func (s *Server) Handler(frontend fs.FS) (http.Handler, error) {
 	mux.HandleFunc("DELETE /api/queue/series", s.handleRemoveSeriesFromQueue)
 	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.handleRetryJob)
+	mux.HandleFunc("POST /api/jobs/{id}/request-redownload", s.handleRequestMediathekJobRedownload)
+	mux.HandleFunc("POST /api/jobs/{id}/confirm-redownload", s.handleConfirmMediathekRedownload)
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancelJob)
 	mux.HandleFunc("DELETE /api/jobs/{id}", s.handleDeleteJob)
 	mux.HandleFunc("POST /api/queue/reorder", s.handleReorderQueue)
@@ -907,6 +909,37 @@ func (s *Server) handleQueueMediathekItem(w http.ResponseWriter, r *http.Request
 		return
 	default:
 		http.Error(w, "unsupported Mediathek content type", http.StatusConflict)
+		return
+	}
+	kind := "vod"
+	if item.ContentType == "series_episode" {
+		kind = "episode"
+	}
+	statuses, err := s.store.JobStatusByMediaSource(r.Context(), store.SourceMediathek)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	destinationExists, err := mediathekDestinationExists(destPath)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if statuses[store.JobStatusKey(kind, int(item.ID))] == "completed" || destinationExists {
+		jobID, err := s.store.RequestMediathekRedownload(r.Context(), item.ID, destPath)
+		if err != nil {
+			if errors.Is(err, store.ErrAlreadyQueued) {
+				http.Error(w, "Mediathek item is already queued", http.StatusConflict)
+			} else {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+			return
+		}
+		writeJSON(w, map[string]any{
+			"job_id": jobID, "dest_path": destPath, "status": "pending",
+			"phase":   "awaiting_confirmation",
+			"message": "Vorhandene Datei erkannt; Überschreiben muss in der Warteschlange bestätigt werden.",
+		})
 		return
 	}
 	jobID, err := s.store.EnqueueMediathekItem(r.Context(), item.ID, destPath)
@@ -1699,6 +1732,11 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	completedMediathekJobs, err := s.store.CompletedJobKeysBySource(ctx, store.SourceMediathek)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	items := make([]map[string]any, 0, len(jobs))
 	for _, job := range jobs {
@@ -1707,29 +1745,31 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 			name = fmt.Sprintf("%s #%d", job.Kind, job.SourceID)
 		}
 		item := map[string]any{
-			"id":               job.ID,
-			"source":           job.Source,
-			"kind":             job.Kind,
-			"source_id":        job.SourceID,
-			"content_type":     job.ContentType,
-			"name":             name,
-			"status":           job.Status,
-			"dest_path":        job.DestPath,
-			"progress_bytes":   job.ProgressBytes,
-			"total_bytes":      job.TotalBytes,
-			"attempts":         job.Attempts,
-			"last_error":       job.LastError,
-			"created_at":       job.CreatedAt,
-			"started_at":       job.StartedAt,
-			"completed_at":     job.CompletedAt,
-			"queue_position":   job.QueuePosition,
-			"phase":            job.Phase,
-			"phase_started_at": job.PhaseStartedAt,
-			"series_id":        job.SeriesID,
-			"season":           job.SeasonNumber,
-			"episode_number":   job.EpisodeNumber,
+			"id":                job.ID,
+			"source":            job.Source,
+			"kind":              job.Kind,
+			"source_id":         job.SourceID,
+			"content_type":      job.ContentType,
+			"name":              name,
+			"status":            job.Status,
+			"dest_path":         job.DestPath,
+			"progress_bytes":    job.ProgressBytes,
+			"total_bytes":       job.TotalBytes,
+			"attempts":          job.Attempts,
+			"last_error":        job.LastError,
+			"created_at":        job.CreatedAt,
+			"started_at":        job.StartedAt,
+			"completed_at":      job.CompletedAt,
+			"queue_position":    job.QueuePosition,
+			"phase":             job.Phase,
+			"phase_started_at":  job.PhaseStartedAt,
+			"overwrite_allowed": job.OverwriteAllowed,
+			"series_id":         job.SeriesID,
+			"season":            job.SeasonNumber,
+			"episode_number":    job.EpisodeNumber,
 		}
 		if job.Source == store.SourceMediathek {
+			item["has_completed_download"] = completedMediathekJobs[store.JobStatusKey(job.Kind, job.SourceID)]
 			mediathekItem, err := s.store.GetMediathekItem(ctx, int64(job.SourceID))
 			if err != nil {
 				http.Error(w, fmt.Sprintf("load Mediathek queue item: %v", err), http.StatusInternalServerError)
@@ -1823,6 +1863,46 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"status": "pending", "message": "Auftrag wurde erneut eingereiht."})
+}
+
+func (s *Server) handleRequestMediathekJobRedownload(w http.ResponseWriter, r *http.Request) {
+	id, err := jobIDFromRequest(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.store.RequestMediathekJobRedownload(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrJobNotRedownloadable) || errors.Is(err, store.ErrAlreadyQueued) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"status":  "pending",
+		"message": "Erneuter Download angefordert. Überschreiben muss noch bestätigt werden.",
+	})
+}
+
+func (s *Server) handleConfirmMediathekRedownload(w http.ResponseWriter, r *http.Request) {
+	id, err := jobIDFromRequest(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.store.ConfirmMediathekRedownload(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrJobNotAwaitingConfirmation) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"status":  "pending",
+		"message": "Erneuter Download freigegeben; die vorhandene Datei darf überschrieben werden.",
+	})
 }
 
 func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {

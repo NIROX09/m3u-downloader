@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -170,6 +171,25 @@ func (s *Server) refreshMediathekSeries(
 		if item.ContentType != "series_episode" {
 			continue
 		}
+		if parsed.Special {
+			episodeNumber := item.EpisodeNumber
+			if parsed.Numbered {
+				episodeNumber = parsed.EpisodeNumber
+			}
+			var season, episode *int
+			if episodeNumber > 0 {
+				seasonNumber := 0
+				season, episode = &seasonNumber, &episodeNumber
+			}
+			if item.SeasonNumber != 0 || item.EpisodeNumber != episodeNumber {
+				if err := s.store.SetMediathekMapping(
+					ctx, item.ID, "series_episode", topic, season, episode,
+				); err != nil {
+					return nil, fmt.Errorf("save Special mapping for %q: %w", item.ExternalKey, err)
+				}
+				item.SeasonNumber, item.EpisodeNumber = 0, episodeNumber
+			}
+		}
 		if item.SeriesTitle == "" || (parsed.Numbered && item.EpisodeNumber == 0) {
 			seriesTitle := item.SeriesTitle
 			if seriesTitle == "" {
@@ -194,6 +214,7 @@ func (s *Server) refreshMediathekSeries(
 		}
 		item.EpisodeTitle = parsed.Title
 		item.PartNumber = parsed.PartNumber
+		item.Special = parsed.Special
 		filtered = append(filtered, item)
 	}
 	return filtered, nil
@@ -311,6 +332,21 @@ func validateMediathekEpisodeIDs(
 	return selected, nil
 }
 
+func mediathekDestinationExists(path string) (bool, error) {
+	candidates := []string{path}
+	if legacyPath, ok := plex.LegacyEpisodePartPath(path); ok {
+		candidates = append(candidates, legacyPath)
+	}
+	for _, candidate := range candidates {
+		if _, err := os.Lstat(candidate); err == nil {
+			return true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("check existing Mediathek destination %q: %w", candidate, err)
+		}
+	}
+	return false, nil
+}
+
 func (s *Server) handleQueueMediathekSeries(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var input struct {
@@ -360,7 +396,12 @@ func (s *Server) handleQueueMediathekSeries(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	queued, alreadyQueued, skipped := 0, 0, 0
+	statuses, err := s.store.JobStatusByMediaSource(r.Context(), store.SourceMediathek)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("load Mediathek job statuses: %v", err), http.StatusInternalServerError)
+		return
+	}
+	queued, confirmation, alreadyQueued, skipped := 0, 0, 0, 0
 	for _, item := range items {
 		if item.ContentType == "movie" || mediathek.IsAudioDescription(item.Title) {
 			continue
@@ -388,13 +429,29 @@ func (s *Server) handleQueueMediathekSeries(w http.ResponseWriter, r *http.Reque
 		if item.ContentType != "series_episode" {
 			continue
 		}
+		if parsed.Special {
+			episodeNumber := item.EpisodeNumber
+			if parsed.Numbered {
+				episodeNumber = parsed.EpisodeNumber
+			}
+			var season, episode *int
+			if episodeNumber > 0 {
+				seasonNumber := 0
+				season, episode = &seasonNumber, &episodeNumber
+			}
+			if item.SeasonNumber != 0 || item.EpisodeNumber != episodeNumber {
+				if err := s.store.SetMediathekMapping(
+					r.Context(), item.ID, "series_episode", input.Topic, season, episode,
+				); err != nil {
+					http.Error(w, fmt.Sprintf("save Special mapping for %q: %v", item.ExternalKey, err), http.StatusInternalServerError)
+					return
+				}
+				item.SeasonNumber, item.EpisodeNumber = 0, episodeNumber
+			}
+		}
 		switch input.Scope {
 		case "season":
-			seasonNumber := item.SeasonNumber
-			if parsed.Numbered && item.EpisodeNumber == 0 {
-				seasonNumber = parsed.SeasonNumber
-			}
-			if seasonNumber != *input.SeasonNumber {
+			if item.SeasonNumber != *input.SeasonNumber {
 				continue
 			}
 		case "episode":
@@ -448,15 +505,29 @@ func (s *Server) handleQueueMediathekSeries(w http.ResponseWriter, r *http.Reque
 				return
 			}
 		}
-		if _, err := s.store.EnqueueMediathekItem(r.Context(), item.ID, destination); err != nil {
+		destinationExists, err := mediathekDestinationExists(destination)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var enqueueErr error
+		if statuses[store.JobStatusKey("episode", int(item.ID))] == "completed" || destinationExists {
+			_, enqueueErr = s.store.RequestMediathekRedownload(r.Context(), item.ID, destination)
+			if enqueueErr == nil {
+				confirmation++
+			}
+		} else {
+			_, enqueueErr = s.store.EnqueueMediathekItem(r.Context(), item.ID, destination)
+		}
+		if enqueueErr != nil {
 			switch {
-			case errors.Is(err, store.ErrAlreadyQueued):
+			case errors.Is(enqueueErr, store.ErrAlreadyQueued):
 				alreadyQueued++
-			case errors.Is(err, store.ErrInvalidContentType), errors.Is(err, store.ErrInvalidMediathekMapping):
-				http.Error(w, err.Error(), http.StatusConflict)
+			case errors.Is(enqueueErr, store.ErrInvalidContentType), errors.Is(enqueueErr, store.ErrInvalidMediathekMapping):
+				http.Error(w, enqueueErr.Error(), http.StatusConflict)
 				return
 			default:
-				http.Error(w, fmt.Sprintf("enqueue Mediathek item %q: %v", item.ExternalKey, err), http.StatusInternalServerError)
+				http.Error(w, fmt.Sprintf("enqueue Mediathek item %q: %v", item.ExternalKey, enqueueErr), http.StatusInternalServerError)
 				return
 			}
 		} else {
@@ -467,6 +538,7 @@ func (s *Server) handleQueueMediathekSeries(w http.ResponseWriter, r *http.Reque
 		skipped = len(items)
 	}
 	writeJSON(w, map[string]int{
-		"queued_count": queued, "already_queued_count": alreadyQueued, "skipped_count": skipped,
+		"queued_count": queued, "confirmation_count": confirmation,
+		"already_queued_count": alreadyQueued, "skipped_count": skipped,
 	})
 }

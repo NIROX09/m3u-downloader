@@ -983,3 +983,85 @@ Codeänderungen.
   `[]byte(fmt.Sprintf(...))` durch `fmt.Appendf(nil, ...)` ersetzt.
 - Die Problems-Prüfung meldet in beiden Dateien keine Fehler mehr;
   `go test ./internal/web ./internal/mediathek` besteht.
+
+------------------------------------------------------------------------
+
+## Laufendes Update – Sonderfolgen und bestätigter erneuter Download
+
+- Die Qualitätsauswahl wurde zuerst geprüft: Der Mediathek-Worker wählt
+  bei jedem Versuch weiterhin die höchst verfügbare gültige URL in der
+  Reihenfolge HD, Standard, Low; Wiederholungen stufen nicht mehr
+  unbeabsichtigt herunter. Gezielte Tests decken Priorität und Fallbacks ab.
+- Episodentitel mit dem abschließenden Zusatz „Special“ werden nun
+  Plex-Staffel 00 zugeordnet. Bestehende falsche Zuordnungen wie
+  S01/E01 werden beim Laden der Seriendetails sowie beim Abonnement-Sync
+  korrigiert und gespeichert. Eine Regression sichert ab, dass eine
+  reguläre Folge mit „Special“ im Titel nicht als Special fehlklassifiziert
+  wird.
+- Abgeschlossene Folgen, Staffeln und Serien werden in der Mediathek-Ansicht
+  grün mit „Bereits heruntergeladen“ angezeigt; der Button bleibt bewusst
+  aktiv. Der erste Klick legt einen noch nicht ausführbaren Auftrag mit
+  `awaiting_confirmation` an. Erst „Erneut herunterladen“ in der
+  Warteschlange setzt die persistierte Überschreibungsfreigabe.
+- Worker können Aufträge ohne diese Freigabe nicht claimen und behalten
+  für reguläre Downloads den Schutz vor Überschreiben. Nur bestätigte
+  Mediathek-Aufträge dürfen die geprüfte finale Datei ersetzen.
+- Das Jobs-Schema ergänzt `overwrite_allowed` mit Standardwert 0 und
+  Migration bestehender Datenbanken. Tests prüfen Bestätigungs-Sperre,
+  Worker-Freigabe, Datei-Ersetzung und die Korrektur eines bereits
+  gespeicherten Special-Mappings.
+- Verifikation: `go test ./...`, `go build ./...`, `go vet ./...` und
+  `git diff --check` erfolgreich. Die lokale Browserprüfung bestätigte die
+  grüne, klickbare Anzeige und den Warteschlangen-Button „Erneut
+  herunterladen“.
+- Das installierte Binary und die laufenden Web-/Worker-Tasks wurden in
+  diesem Update nicht ersetzt oder neu gestartet. Vor einem produktiven
+  Neustart sind wie üblich Warteschlange und aktive Downloads zu prüfen.
+
+------------------------------------------------------------------------
+
+## Laufendes Update – Binary-Neubau und Neustart
+
+- Vor dem Neustart wurde die Warteschlange geprüft: keine aktiven oder
+  ausstehenden Downloads.
+- `m3u-dl.exe` wurde neu aus dem aktuellen Quellstand gebaut, per
+  `--help` geprüft und installiert. SHA-256:
+  `DCC64B76A4EBDBC56F3D8DB15104FEB63EFADEEDACDD17315903AE8541A796DF`.
+- Das vorherige Binary wurde für Rollback gesichert unter
+  `m3u-dl.exe.pre-reload-20261129-133700`.
+- `PlexMediaManager-Web` und `PlexMediaManager-Worker` wurden neu gestartet
+  und laufen. `/api/health` meldet `ok`; nach dem Neustart sind weiterhin
+  keine aktiven oder ausstehenden Aufträge vorhanden.
+- Die laufende Oberfläche unter `http://127.0.0.1:8765/` wurde neu geladen
+  und bestätigt die erfolgreiche Verbindung zum Webserver und zur Datenbank.
+
+------------------------------------------------------------------------
+
+## Laufendes Update – Plex-Teilekennung und erzwungene Mediathek-Ersetzung
+
+- Episodenteile werden nun Plex-kompatibel als `pt1`, `pt2` usw. benannt,
+  nicht mehr als `part1`/`part2`. Vorhandene Mediathek-Jobziele in der
+  Datenbank werden beim Öffnen auf die neue Endung aktualisiert.
+- Bei bestätigtem Ersatz wird die neue Datei atomar vorbereitet und die
+  vorhandene Datei bei Bedarf vor dem finalen Rename entfernt. Alte
+  `partN`-Dateien werden erst nach erfolgreicher Ablage der neuen `ptN`-
+  Datei entfernt.
+- Der Queue-Endpunkt erkennt bereits existierende neue oder alte
+  Multipart-Zieldateien und verlangt eine Bestätigung, statt einen
+  sofort fehlschlagenden normalen Job anzulegen. Für fehlgeschlagene
+  Mediathek-Jobs mit bereits erfolgreichem Download gibt es wieder den
+  zweistufigen „Erneut herunterladen“-Weg. Ein expliziter Retry bei
+  „destination already exists“ erhält ebenfalls die Überschreibungsfreigabe;
+  IPTV-Jobs bleiben davon unberührt.
+- Verifikation: `go test ./...`, `go build ./...`, `go vet ./...` und
+  `git diff --check` erfolgreich. Gezielte Tests decken `ptN`, Migration
+  alter Jobpfade, alte Multipart-Dateien, HTTP-Bestätigung und den
+  ausschließlichen Mediathek-Overwrite ab.
+- Neues Binary installiert, SHA-256:
+  `1507F59EBD457BC4F580804D0EDCB1FE04FC44E26F35E1FDC4E8BD171D7DE659`.
+  Vorherige Version gesichert als
+  `m3u-dl.exe.pre-pt-redownload-20261129-144554`.
+- `PlexMediaManager-Web` und `PlexMediaManager-Worker` laufen nach dem
+  Neustart; `/api/health` meldet `ok`. Dabei waren 0 Aufträge aktiv und
+  162 ausstehende Aufträge vorhanden; diese blieben in der Datenbank
+  erhalten.

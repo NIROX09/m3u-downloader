@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"testing"
 )
 
@@ -440,6 +441,111 @@ func TestRetryCancelledJob(t *testing.T) {
 	if progress != 0 || lastError.Valid || startedAt != nil || completedAt != nil {
 		t.Fatalf("retry reset incomplete: progress=%d error=%q started=%v completed=%v",
 			progress, lastError.String, startedAt, completedAt)
+	}
+}
+
+func TestMediathekRedownloadConfirmationAndDestinationRetry(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	completedID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "episode", 801, "series_episode", "/series/Show - S01E01.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteJob(ctx, completedID); err != nil {
+		t.Fatal(err)
+	}
+	failedID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "episode", 801, "series_episode", "/series/Show - S01E01.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailJob(ctx, failedID, "destination already exists: /series/Show - S01E01.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := s.CompletedJobKeysBySource(ctx, SourceMediathek)
+	if err != nil || !completed[JobStatusKey("episode", 801)] {
+		t.Fatalf("completed job lookup = %v, err=%v", completed, err)
+	}
+	if err := s.RequestMediathekJobRedownload(ctx, failedID); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.ListJobs(ctx, "pending")
+	if err != nil || len(jobs) != 1 || jobs[0].ID != failedID ||
+		jobs[0].Phase != "awaiting_confirmation" || jobs[0].OverwriteAllowed {
+		t.Fatalf("requested redownload jobs = %+v, err=%v", jobs, err)
+	}
+	if claimed, err := s.ClaimNextForSource(ctx, SourceMediathek); err != nil || claimed != nil {
+		t.Fatalf("unconfirmed redownload claim = %+v, err=%v", claimed, err)
+	}
+	if err := s.ConfirmMediathekRedownload(ctx, failedID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil || claimed == nil || !claimed.OverwriteAllowed {
+		t.Fatalf("confirmed redownload claim = %+v, err=%v", claimed, err)
+	}
+
+	retryID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 802, "movie", "/movies/Film.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailJob(ctx, retryID, "destination already exists: /movies/Film.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetryJob(ctx, retryID); err != nil {
+		t.Fatal(err)
+	}
+	retryJob, err := s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil || retryJob == nil || retryJob.ID != retryID || !retryJob.OverwriteAllowed {
+		t.Fatalf("destination-conflict retry = %+v, err=%v", retryJob, err)
+	}
+
+	iptvID, err := s.EnqueueJob(ctx, "vod", 803, "/movies/IPTV.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailJob(ctx, iptvID, "destination already exists: /movies/IPTV.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetryJob(ctx, iptvID); err != nil {
+		t.Fatal(err)
+	}
+	iptvJob, err := s.ClaimNextForSource(ctx, SourceIPTV)
+	if err != nil || iptvJob == nil || iptvJob.OverwriteAllowed {
+		t.Fatalf("IPTV conflict retry = %+v, err=%v", iptvJob, err)
+	}
+}
+
+func TestMediathekJobPartPathsMigrateToPTSuffix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.EnqueueSourceJob(context.Background(), SourceMediathek, "episode", 901,
+		"series_episode", `Y:\Show\Season 03\Show - S03E01 - pt1.mkv`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`UPDATE jobs SET dest_path=? WHERE id=?`,
+		`Y:\Show\Season 03\Show - S03E01 - part1.mkv`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	jobs, err := s.ListJobs(context.Background(), "pending")
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("migrated jobs = %+v, err=%v", jobs, err)
+	}
+	want := `Y:\Show\Season 03\Show - S03E01 - pt1.mkv`
+	if jobs[0].DestPath != want {
+		t.Fatalf("migrated destination = %q, want %q", jobs[0].DestPath, want)
 	}
 }
 

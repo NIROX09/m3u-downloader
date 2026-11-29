@@ -96,6 +96,64 @@ func TestMediathekUnknownCannotBeQueuedUntilClassified(t *testing.T) {
 	}
 }
 
+func TestMediathekRedownloadRequiresConfirmation(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.UpsertMediathekItems(ctx, []MediathekItemRow{
+		{ExternalKey: "mvw-redownload", ContentType: "movie", Title: "Film"},
+		{ExternalKey: "mvw-existing-file", ContentType: "movie", Title: "Other Film"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item, err := s.GetMediathekItemByExternalKey(ctx, "mvw-redownload")
+	if err != nil || item == nil {
+		t.Fatalf("load item = %+v, err=%v", item, err)
+	}
+	otherItem, err := s.GetMediathekItemByExternalKey(ctx, "mvw-existing-file")
+	if err != nil || otherItem == nil {
+		t.Fatalf("load other item = %+v, err=%v", otherItem, err)
+	}
+	originalID, err := s.EnqueueMediathekItem(ctx, item.ID, "/movies/film.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteJob(ctx, originalID); err != nil {
+		t.Fatal(err)
+	}
+	requestID, err := s.RequestMediathekRedownload(ctx, item.ID, "/movies/film.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	untrackedRequestID, err := s.RequestMediathekRedownload(ctx, otherItem.ID, "/movies/other.mkv")
+	if err != nil {
+		t.Fatalf("request for existing file without completed history: %v", err)
+	}
+	requested, err := s.ListJobs(ctx, "pending")
+	if err != nil || len(requested) != 2 {
+		t.Fatalf("pending confirmation jobs = %d, err=%v", len(requested), err)
+	}
+	for _, job := range requested {
+		if (job.ID != requestID && job.ID != untrackedRequestID) ||
+			job.Phase != "awaiting_confirmation" || job.OverwriteAllowed {
+			t.Fatalf("unconfirmed re-download job = %+v", job)
+		}
+	}
+	claimed, err := s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil || claimed != nil {
+		t.Fatalf("claim before confirmation = %+v, err=%v", claimed, err)
+	}
+	if err := s.ConfirmMediathekRedownload(ctx, requestID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err = s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil || claimed == nil || !claimed.OverwriteAllowed {
+		t.Fatalf("confirmed re-download job = %+v, err=%v", claimed, err)
+	}
+	if err := s.ConfirmMediathekRedownload(ctx, requestID); !errors.Is(err, ErrJobNotAwaitingConfirmation) {
+		t.Fatalf("duplicate confirmation error = %v, want ErrJobNotAwaitingConfirmation", err)
+	}
+}
+
 func TestUpsertMediathekItemsRejectsUnsupportedType(t *testing.T) {
 	s := newTestStore(t)
 	err := s.UpsertMediathekItems(context.Background(), []MediathekItemRow{{

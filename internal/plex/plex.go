@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -72,7 +73,24 @@ func EpisodePartPath(root, show string, season, episode, part int) string {
 		return path
 	}
 	extension := filepath.Ext(path)
-	return strings.TrimSuffix(path, extension) + fmt.Sprintf(" - part%d", part) + extension
+	return strings.TrimSuffix(path, extension) + fmt.Sprintf(" - pt%d", part) + extension
+}
+
+func LegacyEpisodePartPath(path string) (string, bool) {
+	extension := filepath.Ext(path)
+	stem := strings.TrimSuffix(filepath.Base(path), extension)
+	marker := " - pt"
+	index := strings.LastIndex(stem, marker)
+	if index < 0 {
+		return "", false
+	}
+	part := stem[index+len(marker):]
+	number, err := strconv.Atoi(part)
+	if err != nil || number < 1 {
+		return "", false
+	}
+	legacy := stem[:index] + " - part" + part + extension
+	return filepath.Join(filepath.Dir(path), legacy), true
 }
 
 func MediathekEpisodePath(root, show, title string, timestamp int64) (string, error) {

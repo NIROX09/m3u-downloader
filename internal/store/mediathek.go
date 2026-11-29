@@ -28,6 +28,7 @@ type MediathekItemRow struct {
 	SeriesTitle   string `json:"series_title"`
 	SeasonNumber  int    `json:"season_number"`
 	EpisodeNumber int    `json:"episode_number"`
+	Special       bool   `json:"special,omitempty"`
 	Timestamp     int64  `json:"timestamp"`
 	Duration      int64  `json:"duration"`
 	Size          int64  `json:"size"`
@@ -422,4 +423,38 @@ func (s *Store) EnqueueMediathekItem(ctx context.Context, itemID int64, destPath
 		kind = "episode"
 	}
 	return s.EnqueueSourceJob(ctx, SourceMediathek, kind, int(item.ID), item.ContentType, destPath)
+}
+
+func (s *Store) RequestMediathekRedownload(ctx context.Context, itemID int64, destPath string) (int64, error) {
+	item, err := s.GetMediathekItem(ctx, itemID)
+	if err != nil {
+		return 0, err
+	}
+	if item == nil {
+		return 0, sql.ErrNoRows
+	}
+	if item.ContentType == "unknown" {
+		return 0, ErrInvalidContentType
+	}
+	if strings.TrimSpace(destPath) == "" {
+		return 0, ErrInvalidJob
+	}
+	kind := "vod"
+	if item.ContentType == "series_episode" {
+		if strings.TrimSpace(item.SeriesTitle) == "" {
+			return 0, fmt.Errorf("%w: series title is required before queueing this episode", ErrInvalidMediathekMapping)
+		}
+		kind = "episode"
+	}
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO jobs(source,kind,source_id,content_type,status,dest_path,created_at,phase)
+		VALUES(?,?,?,?, 'pending', ?, ?, 'awaiting_confirmation')`,
+		SourceMediathek, kind, itemID, item.ContentType, destPath, time.Now().Unix())
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return 0, ErrAlreadyQueued
+		}
+		return 0, err
+	}
+	return result.LastInsertId()
 }

@@ -15,6 +15,8 @@ import (
 // "already queued" message instead of a raw SQL constraint error.
 var ErrAlreadyQueued = errors.New("already queued")
 var ErrInvalidJob = errors.New("invalid job")
+var ErrJobNotAwaitingConfirmation = errors.New("job is not awaiting re-download confirmation")
+var ErrJobNotRedownloadable = errors.New("job has no completed Mediathek download to replace")
 
 const (
 	SourceIPTV      = "iptv"
@@ -23,26 +25,27 @@ const (
 )
 
 type JobRow struct {
-	ID             int64
-	Source         string
-	Kind           string
-	SourceID       int
-	ContentType    string
-	SeriesID       int
-	SeasonNumber   int
-	EpisodeNumber  int
-	Status         string
-	DestPath       string
-	ProgressBytes  int64
-	TotalBytes     int64
-	Attempts       int
-	LastError      string
-	CreatedAt      int64
-	StartedAt      *int64
-	CompletedAt    *int64
-	QueuePosition  int
-	Phase          string
-	PhaseStartedAt *int64
+	ID               int64
+	Source           string
+	Kind             string
+	SourceID         int
+	ContentType      string
+	SeriesID         int
+	SeasonNumber     int
+	EpisodeNumber    int
+	Status           string
+	DestPath         string
+	ProgressBytes    int64
+	TotalBytes       int64
+	Attempts         int
+	LastError        string
+	CreatedAt        int64
+	StartedAt        *int64
+	CompletedAt      *int64
+	QueuePosition    int
+	Phase            string
+	PhaseStartedAt   *int64
+	OverwriteAllowed bool
 }
 
 func (s *Store) EnqueueJob(ctx context.Context, kind string, sourceID int, destPath string) (int64, error) {
@@ -150,6 +153,28 @@ func (s *Store) JobStatusByMediaSource(ctx context.Context, source string) (map[
 	return out, rows.Err()
 }
 
+func (s *Store) CompletedJobKeysBySource(ctx context.Context, source string) (map[string]bool, error) {
+	if !validJobSource(source) {
+		return nil, fmt.Errorf("unsupported job source %q", source)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT kind,source_id FROM jobs WHERE source=? AND status='completed'`, source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var kind string
+		var sourceID int
+		if err := rows.Scan(&kind, &sourceID); err != nil {
+			return nil, err
+		}
+		out[JobStatusKey(kind, sourceID)] = true
+	}
+	return out, rows.Err()
+}
+
 // JobStatusKey is the canonical map key for JobStatusBySource. Exported so
 // the TUI can build keys cheaply for individual lookups.
 func JobStatusKey(kind string, sourceID int) string {
@@ -198,18 +223,18 @@ func (s *Store) claimNext(ctx context.Context, source string) (*JobRow, error) {
 		UPDATE jobs SET status='active', started_at=?
 		WHERE id=(
 			SELECT id FROM jobs
-			WHERE status='pending'`+sourceFilter+`
+			WHERE status='pending' AND COALESCE(phase,'')!='awaiting_confirmation'`+sourceFilter+`
 			ORDER BY CASE WHEN queue_position > 0 THEN queue_position ELSE created_at END ASC,
 			         created_at ASC, id ASC
 			LIMIT 1
 		) AND status='pending'
 		RETURNING id,source,kind,source_id,content_type,COALESCE(dest_path,''),attempts,
 		          COALESCE(series_id,0),COALESCE(season_number,0),COALESCE(episode_number,0),
-		          queue_position,COALESCE(phase,'queued'),phase_started_at`,
+		          queue_position,COALESCE(phase,'queued'),phase_started_at,overwrite_allowed!=0`,
 		args...).Scan(
 		&j.ID, &j.Source, &j.Kind, &j.SourceID, &j.ContentType, &j.DestPath, &j.Attempts,
 		&j.SeriesID, &j.SeasonNumber, &j.EpisodeNumber,
-		&j.QueuePosition, &j.Phase, &j.PhaseStartedAt,
+		&j.QueuePosition, &j.Phase, &j.PhaseStartedAt, &j.OverwriteAllowed,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -233,6 +258,53 @@ func (s *Store) SetJobPhase(ctx context.Context, id int64, phase string) error {
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE jobs SET phase=?, phase_started_at=? WHERE id=?`, phase, now, id)
 	return err
+}
+
+func (s *Store) ConfirmMediathekRedownload(ctx context.Context, id int64) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE jobs
+		SET phase='queued', overwrite_allowed=1
+		WHERE id=? AND source=? AND status='pending' AND phase='awaiting_confirmation'`,
+		id, SourceMediathek)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrJobNotAwaitingConfirmation
+	}
+	return nil
+}
+
+func (s *Store) RequestMediathekJobRedownload(ctx context.Context, id int64) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE jobs
+		SET status='pending', phase='awaiting_confirmation', overwrite_allowed=0,
+		    attempts=0, progress_bytes=0, last_error=NULL,
+		    started_at=NULL, completed_at=NULL, phase_started_at=NULL
+		WHERE id=? AND source=? AND status IN ('failed','cancelled')
+		  AND EXISTS (
+		    SELECT 1 FROM jobs completed
+		    WHERE completed.source=jobs.source AND completed.kind=jobs.kind
+		      AND completed.source_id=jobs.source_id AND completed.status='completed'
+		  )`, id, SourceMediathek)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return ErrAlreadyQueued
+		}
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrJobNotRedownloadable
+	}
+	return nil
 }
 
 func (s *Store) ReorderPendingJobs(ctx context.Context, jobIDs []int64) error {
@@ -355,7 +427,12 @@ func (s *Store) RetryFailedJob(ctx context.Context, id int64) error {
 func (s *Store) RetryJob(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE jobs
-		 SET status='pending', attempts=0, progress_bytes=0, last_error=NULL,
+		 SET status='pending', attempts=0, progress_bytes=0,
+		     overwrite_allowed=CASE
+		       WHEN source='mediathek' AND last_error LIKE 'destination already exists:%' THEN 1
+		       ELSE overwrite_allowed
+		     END,
+		     last_error=NULL,
 		     started_at=NULL, completed_at=NULL
 		 WHERE id=? AND status IN ('failed','cancelled')`,
 		id)
@@ -392,7 +469,7 @@ func (s *Store) ListJobs(ctx context.Context, statuses ...string) ([]JobRow, err
 	             progress_bytes,COALESCE(total_bytes,0),attempts,COALESCE(last_error,''),
 	             created_at,started_at,completed_at,
 	             COALESCE(series_id,0),COALESCE(season_number,0),COALESCE(episode_number,0),
-	             queue_position,COALESCE(phase,'queued'),phase_started_at
+	             queue_position,COALESCE(phase,'queued'),phase_started_at,overwrite_allowed!=0
 	      FROM jobs WHERE status IN (`
 	args := make([]any, 0, len(statuses))
 	for i, s := range statuses {
@@ -419,7 +496,7 @@ func (s *Store) ListJobs(ctx context.Context, statuses ...string) ([]JobRow, err
 			&j.ProgressBytes, &j.TotalBytes, &j.Attempts, &j.LastError,
 			&j.CreatedAt, &j.StartedAt, &j.CompletedAt,
 			&j.SeriesID, &j.SeasonNumber, &j.EpisodeNumber,
-			&j.QueuePosition, &j.Phase, &j.PhaseStartedAt); err != nil {
+			&j.QueuePosition, &j.Phase, &j.PhaseStartedAt, &j.OverwriteAllowed); err != nil {
 			return nil, err
 		}
 		out = append(out, j)

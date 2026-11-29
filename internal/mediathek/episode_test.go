@@ -12,6 +12,7 @@ func TestParseEpisodeTitle(t *testing.T) {
 		part       int
 		cleanTitle string
 		numbered   bool
+		special    bool
 	}{
 		{
 			name:  "ZDF split part one",
@@ -22,6 +23,17 @@ func TestParseEpisodeTitle(t *testing.T) {
 			name:  "ZDF split part two",
 			topic: "Die Bergretter", title: "Altes Eisen (2) (S14/E02)",
 			season: 14, episode: 2, part: 2, cleanTitle: "Altes Eisen", numbered: true,
+		},
+		{
+			name:  "special is assigned to season zero",
+			topic: "Die Bergretter", title: "Die Zeit, die bleibt - Special (S01/E01)",
+			season: 0, episode: 1, cleanTitle: "Die Zeit, die bleibt - Special",
+			numbered: true, special: true,
+		},
+		{
+			name:  "special in a regular title is not a special episode",
+			topic: "Show", title: "Special Ops (S01/E01)",
+			season: 1, episode: 1, cleanTitle: "Special Ops", numbered: true,
 		},
 		{
 			name:  "ORF season and episode",
@@ -38,7 +50,8 @@ func TestParseEpisodeTitle(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			got := ParseEpisodeTitle(test.topic, test.title)
 			if got.SeasonNumber != test.season || got.EpisodeNumber != test.episode ||
-				got.PartNumber != test.part || got.Title != test.cleanTitle || got.Numbered != test.numbered {
+				got.PartNumber != test.part || got.Title != test.cleanTitle ||
+				got.Numbered != test.numbered || got.Special != test.special {
 				t.Fatalf("ParseEpisodeTitle() = %+v", got)
 			}
 		})

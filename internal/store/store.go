@@ -211,6 +211,11 @@ func migrateJobQueueMetadata(conn *sql.Conn) error {
 			return err
 		}
 	}
+	if !columns["overwrite_allowed"] {
+		if _, err := conn.ExecContext(context.Background(), `ALTER TABLE jobs ADD COLUMN overwrite_allowed INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
 
 	_, err = conn.ExecContext(context.Background(), `
 			UPDATE jobs
@@ -307,6 +312,16 @@ func migrateJobSourceMetadata(conn *sql.Conn) error {
 		SET content_type=CASE kind WHEN 'vod' THEN 'movie' WHEN 'episode' THEN 'series_episode' ELSE 'unknown' END
 		WHERE source='iptv' AND content_type='unknown'`); err != nil {
 		return err
+	}
+	for _, part := range []string{"1", "2"} {
+		oldSuffix := " - part" + part + ".mkv"
+		newSuffix := " - pt" + part + ".mkv"
+		if _, err := conn.ExecContext(context.Background(), `
+			UPDATE jobs SET dest_path=REPLACE(dest_path, ?, ?)
+			WHERE source='mediathek' AND dest_path LIKE '%' || ?`,
+			oldSuffix, newSuffix, oldSuffix); err != nil {
+			return err
+		}
 	}
 	index, err := indexColumns(conn, "idx_jobs_active_unique")
 	if err != nil {

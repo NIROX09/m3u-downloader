@@ -625,6 +625,10 @@
             cursor: default;
         }
 
+        .queue-button.downloaded.redownloadable {
+            cursor: pointer;
+        }
+
         .queue-button.downloaded:disabled {
             opacity: 1;
             color: #ffffff;
@@ -2078,6 +2082,7 @@ function queuePhaseLabel(job) {
     if (job.status === "completed") return "✓ Erfolgreich abgeschlossen";
     if (job.status === "failed") return "⚠ Fehler";
     if (job.status === "cancelled") return "Abgebrochen";
+    if (job.status === "pending" && job.phase === "awaiting_confirmation") return "Bestätigung erforderlich";
     if (job.status === "pending") return "Wartend";
     const labels = {
         download: "↓ Download läuft",
@@ -2211,8 +2216,21 @@ async function removeSeriesQueue(seriesID) {
 function queueJobActions(job) {
     const actions = document.createElement("div");
     actions.className = "queue-row-actions";
+    if (job.status === "pending" && job.phase === "awaiting_confirmation") {
+        actions.appendChild(createQueueAction("Erneut herunterladen", "confirm-redownload", job.id));
+    }
     if (job.status === "failed" || job.status === "cancelled") {
-        actions.appendChild(createQueueAction("Erneut versuchen", "retry", job.id));
+        if (job.source === "mediathek" && job.has_completed_download) {
+            actions.appendChild(createQueueAction("Erneut herunterladen", "request-redownload", job.id));
+        } else {
+            const overwriteRetry = job.source === "mediathek" &&
+                String(job.last_error || "").startsWith("destination already exists:");
+            actions.appendChild(createQueueAction(
+                overwriteRetry ? "Erneut herunterladen" : "Erneut versuchen",
+                "retry",
+                job.id
+            ));
+        }
     }
     if (job.status === "pending" || job.status === "active") {
         const cancel = createQueueAction("Abbrechen", "cancel", job.id);
@@ -2625,6 +2643,8 @@ async function runQueueAction(action, jobID) {
     let method = "POST";
     let url = "";
     if (action === "retry") url = `/api/jobs/${jobID}/retry`;
+    if (action === "request-redownload") url = `/api/jobs/${jobID}/request-redownload`;
+    if (action === "confirm-redownload") url = `/api/jobs/${jobID}/confirm-redownload`;
     if (action === "cancel") url = `/api/jobs/${jobID}/cancel`;
     if (action === "delete") {
         method = "DELETE";
@@ -3409,6 +3429,10 @@ function renderMediathekSeriesDetails(series) {
     seriesMessage.setAttribute("aria-live", "polite");
     seriesActions.append(queueSeries, subscribe, seriesMessage);
     content.appendChild(seriesActions);
+    const allSeriesParts = seasons.flatMap(season =>
+        season.episodes.flatMap(episode => episode.parts || [])
+    );
+    setMediathekDownloadButton(queueSeries, "Ganze Serie herunterladen", allSeriesParts);
     queueSeries.addEventListener("click", () =>
         queueMediathekScope(series, "series", null, [], queueSeries, seriesMessage));
     subscribe.addEventListener("click", () =>
@@ -3424,10 +3448,14 @@ function renderMediathekSeriesDetails(series) {
         const header = document.createElement("div");
         header.className = "mediathek-season-header";
         header.appendChild(mediathekTextElement(
-            "h3", "", season.season_number > 0 ? `Staffel ${season.season_number}` : "Ohne Staffelzuordnung"
+            "h3", "", season.season_number > 0 ? `Staffel ${season.season_number}`
+                : season.episodes.some(episode => (episode.parts || []).some(part => part.special))
+                    ? "Specials" : "Ohne Staffelzuordnung"
         ));
-        const queueSeason = mediathekTextElement("button", "action", "Ganze Staffel herunterladen");
+        const seasonParts = season.episodes.flatMap(episode => episode.parts || []);
+        const queueSeason = mediathekTextElement("button", "queue-button", "Ganze Staffel herunterladen");
         queueSeason.type = "button";
+        setMediathekDownloadButton(queueSeason, "Ganze Staffel herunterladen", seasonParts);
         const seasonMessage = mediathekTextElement("div", "queue-message", "");
         queueSeason.addEventListener("click", () =>
             queueMediathekScope(series, "season", season.season_number, [], queueSeason, seasonMessage));
@@ -3458,6 +3486,11 @@ function renderMediathekSeriesDetails(series) {
                 "button", "queue-button", `Folge${partNumbers.length > 1 ? " mit Teilen" : ""} herunterladen`
             );
             queueEpisode.type = "button";
+            setMediathekDownloadButton(
+                queueEpisode,
+                `Folge${partNumbers.length > 1 ? " mit Teilen" : ""} herunterladen`,
+                episode.parts || []
+            );
             const episodeMessage = mediathekTextElement("div", "queue-message", "");
             const ids = episode.parts.map(part => Number(part.id));
             queueEpisode.addEventListener("click", () =>
@@ -3468,6 +3501,20 @@ function renderMediathekSeriesDetails(series) {
         }
         content.appendChild(section);
     }
+}
+
+function setMediathekDownloadButton(button, label, parts) {
+    const states = parts.map(part => part.job_status || "");
+    const allDownloaded = states.length > 0 && states.every(status => status === "completed");
+    const allQueued = states.length > 0 && states.every(status => status === "pending" || status === "active");
+    button.classList.toggle("downloaded", allDownloaded && !allQueued);
+    button.classList.toggle("redownloadable", allDownloaded && !allQueued);
+    button.disabled = allQueued;
+    button.textContent = allQueued
+        ? "Bereits eingereiht"
+        : allDownloaded
+            ? "✓ Bereits heruntergeladen"
+            : label;
 }
 
 async function queueMediathekScope(series, scope, seasonNumber, itemIDs, button, message) {
@@ -3485,13 +3532,16 @@ async function queueMediathekScope(series, scope, seasonNumber, itemIDs, button,
         if (!response.ok) throw new Error(responseText || `HTTP ${response.status}`);
         const data = JSON.parse(responseText);
         const queued = Number(data.queued_count || 0);
+        const confirmation = Number(data.confirmation_count || 0);
         const already = Number(data.already_queued_count || 0);
-        message.textContent = queued
-            ? `${queued} Auftrag/Aufträge eingereiht${already ? `; ${already} bereits vorhanden` : ""}.`
+        message.textContent = queued || confirmation
+            ? `${queued ? `${queued} Auftrag/Aufträge eingereiht` : ""}${queued && confirmation ? "; " : ""}${confirmation ? `${confirmation} zur Bestätigung eingereiht` : ""}${already ? `; ${already} bereits vorhanden` : ""}.`
             : already ? "Alle ausgewählten Folgen sind bereits eingereiht oder abgeschlossen."
                 : "Keine passenden Folgen zum Einreihen gefunden.";
-        message.className = queued ? "queue-message success" : "queue-message";
-        button.textContent = queued ? `Eingereiht (${queued})` : "Bereits eingereiht";
+        message.className = queued || confirmation ? "queue-message success" : "queue-message";
+        button.textContent = confirmation
+            ? `Zur Bestätigung eingereiht (${confirmation})`
+            : queued ? `Eingereiht (${queued})` : "Bereits eingereiht";
     } catch (error) {
         message.textContent = `Download konnte nicht eingereiht werden: ${error.message}`;
         message.className = "queue-message error";
