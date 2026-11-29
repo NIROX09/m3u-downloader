@@ -112,6 +112,48 @@ requeues affected jobs without consuming retry attempts or storing passwords.
 Configure credentials through Windows saved network credentials or Credential
 Manager, not through `config.toml`.
 
+The MediathekViewWeb integration is optional and disabled by default. To enable
+it, configure separate local staging directories before setting `enabled = true`:
+
+```toml
+[mediathek]
+enabled = false
+api_url = "https://mediathekviewweb.de/api/query"
+sync_interval_hours = 6
+worker_concurrency = 1
+temp_movie_path = "C:\\PlexMediaManager\\temp\\Mediathek\\Movies"
+temp_series_path = "C:\\PlexMediaManager\\temp\\Mediathek\\Series"
+```
+
+The desktop application is independent of this API adapter; the Plex Media
+Manager does not require the desktop application to be open for API searches.
+The official, unmodified Windows portable distribution is available at
+`C:\PlexMediaManager\tools\MediathekView`. Its included README identifies the
+program as GPL-3.0. The archive was obtained from the official stable download
+URL and has local SHA-256
+`4B82C4E4DE1294D70DE42CD5772E94D2DAD432117B8A3388833793069215C3E7`.
+Search and manual classification are available in the Web UI under
+**Mediatheken** when `m3u-dl web` is running. Ambiguous results stay marked
+`unknown` and cannot be queued until classified as a movie or series episode.
+The source-specific worker uses the same queue database as IPTV while keeping
+its resolver and download handling separate. `worker_concurrency` controls
+parallel Mediathek downloads.
+
+Mediathek jobs are staged only in the two configured local directories, then
+transferred to the existing movie/series output targets after FFmpeg has
+successfully validated/remuxed the download. HLS playlists are passed to
+FFmpeg directly; unsupported or failed streams remain retryable and are not
+copied to the library. Existing destination files are never replaced by a
+Mediathek job. FFmpeg must be available on `PATH` when the Mediathek worker is
+enabled.
+
+Series subscriptions use the user-confirmed series title plus an exact
+channel/topic match because MediathekViewWeb results do not expose a stable
+series identifier. Episode jobs are deduplicated by the API result ID, and
+the initial sync skips entries aired before the subscription was created.
+The worker performs the configured periodic sync; the Web UI also exposes a
+manual sync action.
+
 ## Use
 
 ```bash
@@ -162,4 +204,5 @@ locally so search can fuzzy-filter ~100k titles instantly. Worker holds at
 most one HTTP connection at a time because providers cap simultaneous
 streams. Modules under `internal/` each do one thing — `plex`, `xtream`,
 `store`, `downloader`, `remux`, `worker`, `tui`, `service`, `catalog`,
-`config`.
+`config`, and `mediathek` (an isolated client for the official MediathekViewWeb
+search API; it does not depend on the MediathekView desktop program).

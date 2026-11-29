@@ -282,3 +282,78 @@ ungefähr fünf Sekunden; Remux und Transfer können sich mit Folgedownloads
 Die Queue-Gruppenverschiebung, mobile Textumbrüche und Download-Pipeline wurden
 im Quellcode implementiert und getestet. Die alphabetische Schnellnavigation ist
 die noch offene Funktion.
+
+## Arbeitsstand 2026-11-27 – FreeMKV-Dateiprozessor (Branch `Bluray`)
+
+- Repository-Root und aktiver Branch wurden bestätigt:
+  `C:\PlexMediaManager\tools\m3u-downloader`, `Bluray`. Der Arbeitsbaum war
+  bereits vor dieser Änderung umfangreich modifiziert; diese Änderungen
+  wurden erhalten.
+- Web- und Worker-Prozess laufen weiterhin; `/api/health` antwortete mit
+  `200`. Kein Dienst wurde neu gestartet und kein aktives Binary überschrieben.
+- Lesende Volumeninventur: `C:` meldete ca. 399 GB frei, `D:` ca. 643 GB,
+  `E:` 0 B; die gemappten `Y:`-/`Z:`-Volumes meldeten jeweils ca. 33,2 TB frei.
+  Es wurden keine Dateien auf `E:` geöffnet.
+- FreeMKV `v1.8.11` ist unter
+  `C:\PlexMediaManager\tools\freemkv\freemkv.exe` vorhanden. Die EXE ist nicht
+  Authenticode-signiert, ihre SHA-256-Prüfsumme stimmt aber exakt mit dem
+  offiziellen Windows-x64-Release-Asset auf GitHub überein
+  (`https://github.com/freemkv/freemkv/releases/tag/v1.8.11`). Das Programm
+  unterstützt laut CLI/Projekt-README dateibasiertes M2TS→MKV-Remuxing.
+- Ein synthetischer lokaler M2TS-Test wurde mit dem FreeMKV-Adapter verarbeitet
+  und von FFprobe als MKV mit Video- und Audiostream bestätigt. Es wurden weder
+  Laufwerk noch Disc-/ISO-Quelle oder Schlüsseldatei verwendet.
+- Neu ist `internal\disc\FreeMKVFileProcessor`: konfigurierte absolute
+  Executable, Context-Abbruch, konfigurierbares Zeitlimit (6 Stunden Default,
+  maximal 24 Stunden), begrenzte Prozessausgabe und nur lokale reguläre Dateien
+  innerhalb des konfigurierten Stagings. M2TS, MKV, MP4 und MPG sind zugelassen;
+  ISO/VOB/Images, UNC-Pfade und Dateien auf dem konfigurierten optischen
+  Laufwerksvolume werden abgewiesen. Es werden keine Disc-, Schlüssel-,
+  Geräte- oder Shell-Argumente übergeben.
+- `disc.file_processing.provider` wählt `ffmpeg` (Default, bisheriges Verhalten)
+  oder `freemkv`; für FreeMKV müssen absolute Executable-/Staging-Pfade und das
+  Laufwerk konfiguriert sein. Die Laufwerks- und Stagingvolumes müssen auf
+  Windows verschieden sein. Es wurde keine Runtime-Konfiguration geändert;
+  FreeMKV ist im laufenden Dienst daher nicht aktiviert.
+- Verifikation: `go test ./... -count=1`, `go vet ./...`, Windows-Build in eine
+  temporäre Datei sowie der optionale synthetische FreeMKV-Adaptertest
+  bestanden. Die Datei wurde nach dem Build entfernt.
+- Betriebsstatus beim letzten API-Check: Downloadjob 1470 war aktiv in Phase
+  `download` (3.138.220.176 von 4.094.075.685 Bytes). Auf Nutzerwunsch wurde
+  die nächste Statusabfrage um 8 Minuten verzögert und anschließend bis zu
+  3 Minuten überwacht. Nach Ende der Downloadphase wurde Pausenregel 5 für
+  `downloads` angelegt und per `GET /api/pauses` bestätigt:
+  `2026-11-27 18:54:17` bis `20:54:17` (lokale Zeit). Der Status meldet
+  `paused_downloads=true`, `paused_iptv=false`; `GET /api/jobs?status=active`
+  lieferte danach keine aktiven Jobs. Kein Dienstneustart war erforderlich.
+- Noch offen: kein physischer Reader, keine Read-Queue/Batch-/Quick-
+  Orchestrierung und kein qualitätsfreigegebenes Encode-Profil. Der
+  Remuxfortschritt wird während des FreeMKV-Aufrufs noch nicht prozentual
+  angezeigt; die bestehende Jobphase, Abbruch-/Retry- und
+  Wiederaufnahmebehandlung bleiben erhalten.
+
+## Betriebsupdate 2026-11-27 – FreeMKV-Auswahl und Deployment-Gate
+
+- Für neue/angepasste Konfigurationen wählt ein gesetzter absoluter
+  `freemkv_path` ohne explizites `provider` nun FreeMKV; alte Konfigurationen
+  ohne diesen Pfad behalten FFmpeg. `config.example.toml` wählt FreeMKV mit
+  dem verifizierten lokalen CLI-Pfad für dateibasierte Staging-Verarbeitung.
+- Nach dieser Auswahländerung bestanden `go test ./... -count=1`,
+  `go vet ./...` und ein Windows-Build in eine temporäre Datei.
+- Es wird weiterhin kein optisches Laufwerk, keine Disc-/ISO-Quelle und keine
+  Schlüsselquelle an FreeMKV übergeben. Die Aufforderung, dafür „volle Rechte“
+  zu geben, ist nicht umgesetzt; der Interim-Plan untersagt diesen
+  Verarbeitungsweg. FreeMKV bleibt auf lokale, regulär zugängliche Staging-
+  Dateien beschränkt.
+- Der laufende Server lieferte für `GET /api/discs` weiterhin `404`; damit ist
+  der Disc-Queue-/Remux-/Transferstatus des alten Binaries nicht prüfbar.
+  `GET /api/jobs?status=active` lieferte keine normalen aktiven Jobs. Kein
+  Binary-Update und kein Neustart wurden vorgenommen.
+- Zum letzten Live-Check meldete `GET /api/pauses` Regel 6 (`scope=both`) bis
+  `2026-11-27 20:56:19`; Downloads und IPTV waren pausiert. Diese bereits
+  bestehende Regel wurde nicht geändert.
+- Für künftige Deployments gilt die Nutzeranweisung: Downloads nicht vor
+  abgeschlossenem Remux pausieren und die aktive Binary nicht vorher
+  aktualisieren; wenn möglich zusätzlich die NAS-Übertragung abwarten. Bei
+  fehlender Disc-Queue-Sichtbarkeit bleibt ein Deployment aus, bis Remux und
+  Transfer zuverlässig bestätigt werden können.

@@ -176,6 +176,138 @@ func TestProcessOne_DestUnmounted_Requeues(t *testing.T) {
 	}
 }
 
+func TestProcessOne_MediathekNeverOverwritesExistingFile(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	root := filepath.Join(t.TempDir(), "Movies")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(root, "Existing.mkv")
+	if err := os.WriteFile(dest, []byte("keep existing file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := st.EnqueueSourceJob(
+		context.Background(), store.SourceMediathek, "vod", 1, "movie", dest,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := &Worker{
+		Store:       st,
+		Source:      store.SourceMediathek,
+		MoviesDir:   root,
+		NoOverwrite: true,
+		ResolveURL: func(store.JobRow) (string, error) {
+			t.Fatal("existing destination must be checked before resolving URL")
+			return "", nil
+		},
+	}
+	if err := w.processOne(context.Background()); err != nil {
+		t.Fatalf("processOne: %v", err)
+	}
+	content, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "keep existing file" {
+		t.Fatalf("destination content changed to %q", content)
+	}
+	status, err := st.GetJobStatus(context.Background(), jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" {
+		t.Fatalf("job status = %q, want failed when target already exists", status)
+	}
+}
+
+func TestCopyCompletedFileNoOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "source.processing")
+	dst := filepath.Join(dir, "library", "movie.mkv")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("verified media"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyCompletedFileNoOverwrite(context.Background(), src, dst); err != nil {
+		t.Fatalf("first transfer: %v", err)
+	}
+	if err := os.WriteFile(src, []byte("replacement"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyCompletedFileNoOverwrite(context.Background(), src, dst); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second transfer error = %v, want os.ErrExist", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "verified media" {
+		t.Fatalf("destination content = %q, existing file was overwritten", got)
+	}
+}
+
+func TestCopyFinalFileOverwritesOnlyWhenAllowed(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "replacement.processing")
+	dst := filepath.Join(dir, "library", "movie.mkv")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("replacement"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worker := &Worker{NoOverwrite: true}
+	if err := worker.copyFinalFile(context.Background(), src, dst, true); err != nil {
+		t.Fatalf("confirmed transfer: %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "replacement" {
+		t.Fatalf("destination content = %q, want confirmed replacement", got)
+	}
+}
+
+func TestCopyFinalFileReplacesLegacyMultipartName(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "replacement.processing")
+	dst := filepath.Join(dir, "Show - S03E01 - pt1.mkv")
+	legacy := filepath.Join(dir, "Show - S03E01 - part1.mkv")
+	if err := os.WriteFile(src, []byte("replacement"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("existing pt file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("old part file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worker := &Worker{NoOverwrite: true}
+	if err := worker.copyFinalFile(context.Background(), src, dst, true); err != nil {
+		t.Fatalf("confirmed multipart transfer: %v", err)
+	}
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy multipart file still exists; stat error = %v", err)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil || string(got) != "replacement" {
+		t.Fatalf("new multipart file = %q, err=%v", got, err)
+	}
+}
+
 func TestRelativeLibraryPath_DriveRoot(t *testing.T) {
 	relative, err := relativeLibraryPath(`Y:\`, `Y:\How I Met Your Mother\Season 01\How I Met Your Mother - S01E01.mkv`)
 	if err != nil {

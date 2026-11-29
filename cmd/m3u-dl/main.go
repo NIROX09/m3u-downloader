@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,9 +16,12 @@ import (
 
 	"github.com/Thiritin/m3u-downloader/internal/catalog"
 	"github.com/Thiritin/m3u-downloader/internal/config"
+	"github.com/Thiritin/m3u-downloader/internal/disc"
 	"github.com/Thiritin/m3u-downloader/internal/downloader"
+	"github.com/Thiritin/m3u-downloader/internal/mediathek"
 	"github.com/Thiritin/m3u-downloader/internal/nas"
 	"github.com/Thiritin/m3u-downloader/internal/pause"
+	"github.com/Thiritin/m3u-downloader/internal/remux"
 	"github.com/Thiritin/m3u-downloader/internal/service"
 	"github.com/Thiritin/m3u-downloader/internal/store"
 	"github.com/Thiritin/m3u-downloader/internal/tui"
@@ -158,7 +162,19 @@ func runWeb(_ []string) error {
 	}
 
 	server := web.New(st, xc, enqueueCfg)
+	if cfg.Mediathek.Enabled {
+		client, err := mediathek.NewClient(cfg.Mediathek.APIURL, nil)
+		if err != nil {
+			return fmt.Errorf("configure MediathekViewWeb client: %w", err)
+		}
+		server.SetMediathekClient(client)
+		server.SetMediathekSynchronizer(&mediathek.Synchronizer{
+			Client: client, Store: st, SeriesDir: enqueueCfg.SeriesDir,
+		})
+	}
 	server.SetPauseController(pause.New(st.DB()))
+	server.SetDiscConfig(cfg.Disc.Enabled, cfg.Disc.Drive, cfg.Disc.StagingDir)
+	server.SetDiscReader(disc.NewSystemReader())
 	return server.ListenAndServe(cfg.Web.ListenAddr)
 }
 
@@ -182,6 +198,7 @@ func runWorker(_ []string) error {
 
 	w := &worker.Worker{
 		Store:          st,
+		Source:         store.SourceIPTV,
 		UserAgent:      cfg.Provider.UserAgent,
 		MoviesDir:      cfg.Output.MoviesDir,
 		SeriesDir:      cfg.Output.SeriesDir,
@@ -226,6 +243,139 @@ func runWorker(_ []string) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+
+	if cfg.Mediathek.Enabled {
+		for _, path := range []string{cfg.Mediathek.TempMoviePath, cfg.Mediathek.TempSeriesPath} {
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				return fmt.Errorf("create Mediathek temporary directory %q: %w", path, err)
+			}
+		}
+		mediathekClient, err := mediathek.NewClient(cfg.Mediathek.APIURL, nil)
+		if err != nil {
+			return fmt.Errorf("configure MediathekViewWeb client: %w", err)
+		}
+		synchronizer := &mediathek.Synchronizer{
+			Client: mediathekClient, Store: st, SeriesDir: w.FinalSeriesDir, Logger: logger,
+		}
+		go func() {
+			if err := synchronizer.Run(
+				ctx, time.Duration(cfg.Mediathek.SyncIntervalHours)*time.Hour,
+			); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Error("Mediathek subscription sync stopped", "err", err)
+			}
+		}()
+		mediathekWorker := &worker.Worker{
+			Store:          st,
+			Source:         store.SourceMediathek,
+			Concurrency:    cfg.Mediathek.WorkerConcurrency,
+			NoOverwrite:    true,
+			UserAgent:      cfg.Provider.UserAgent,
+			MoviesDir:      cfg.Mediathek.TempMoviePath,
+			SeriesDir:      cfg.Mediathek.TempSeriesPath,
+			FinalMoviesDir: w.FinalMoviesDir,
+			FinalSeriesDir: w.FinalSeriesDir,
+			Remux:          true,
+			MaxRetries:     cfg.Downloader.MaxRetries,
+			BackoffSeconds: cfg.Downloader.BackoffSeconds,
+			Logger:         logger,
+			Pauses:         pause.New(st.DB()),
+			ResolveURL: func(job store.JobRow) (string, error) {
+				item, err := st.GetMediathekItem(context.Background(), int64(job.SourceID))
+				if err != nil {
+					return "", fmt.Errorf("load Mediathek item %d: %w", job.SourceID, err)
+				}
+				if item == nil {
+					return "", fmt.Errorf("Mediathek item %d no longer exists", job.SourceID)
+				}
+				videoURL, err := mediathek.PreferredHTTPVideoURL(
+					item.VideoHDURL, item.VideoURL, item.VideoLowURL,
+				)
+				if err != nil {
+					return "", fmt.Errorf("Mediathek item %d: %w", job.SourceID, err)
+				}
+				return videoURL, nil
+			},
+			Download: func(ctx context.Context, job store.JobRow, streamURL, dest string, progress downloader.ProgressFunc) (bool, error) {
+				downloadHLS := func() error {
+					if err := remux.ToMKV(ctx, streamURL, dest); err != nil {
+						return err
+					}
+					if info, err := os.Stat(dest); err != nil {
+						return fmt.Errorf("verify HLS output: %w", err)
+					} else if info.Size() == 0 {
+						return errors.New("HLS download produced an empty file")
+					} else if progress != nil {
+						progress(info.Size(), info.Size())
+					}
+					return nil
+				}
+
+				parsed, err := url.ParseRequestURI(streamURL)
+				if err != nil {
+					return false, fmt.Errorf("invalid Mediathek video URL: %w", err)
+				}
+				if strings.EqualFold(filepath.Ext(parsed.Path), ".m3u8") {
+					return true, downloadHLS()
+				}
+
+				if err := (&downloader.Downloader{UserAgent: cfg.Provider.UserAgent}).Download(
+					ctx, streamURL, dest, progress,
+				); err != nil {
+					return false, err
+				}
+				file, err := os.Open(dest)
+				if err != nil {
+					return false, fmt.Errorf("inspect Mediathek download: %w", err)
+				}
+				header := make([]byte, 256)
+				n, readErr := file.Read(header)
+				closeErr := file.Close()
+				if readErr != nil && !errors.Is(readErr, os.ErrClosed) && n == 0 {
+					return false, fmt.Errorf("read Mediathek download header: %w", readErr)
+				}
+				if closeErr != nil {
+					return false, fmt.Errorf("close Mediathek download: %w", closeErr)
+				}
+				if strings.HasPrefix(strings.TrimSpace(string(header[:n])), "#EXTM3U") {
+					if err := os.Remove(dest); err != nil {
+						return false, fmt.Errorf("remove downloaded HLS playlist: %w", err)
+					}
+					return true, downloadHLS()
+				}
+				return false, nil
+			},
+		}
+		go func() {
+			if err := mediathekWorker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Error("Mediathek worker stopped", "err", err)
+			}
+		}()
+	}
+
+	discProcessor := disc.Processor(disc.FFmpegProcessor{})
+	if cfg.Disc.FileProcessing.Provider == "freemkv" {
+		discProcessor = disc.FreeMKVFileProcessor{
+			Executable:  cfg.Disc.FileProcessing.FreeMKVPath,
+			ReaderDrive: cfg.Disc.Drive,
+			StagingDir:  cfg.Disc.StagingDir,
+			Timeout:     time.Duration(cfg.Disc.FileProcessing.TimeoutSeconds) * time.Second,
+		}
+	}
+	discWorker := &disc.Worker{
+		Store:     st,
+		MoviesDir: w.FinalMoviesDir,
+		SeriesDir: w.FinalSeriesDir,
+		Processor: discProcessor,
+		Logger:    logger,
+	}
+	if w.NAS != nil {
+		discWorker.DestinationCheck = w.NAS.Check
+	}
+	go func() {
+		if err := discWorker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("disc worker stopped", "err", err)
+		}
+	}()
 
 	logger.Info("worker starting", "movies", cfg.Output.MoviesDir, "series", cfg.Output.SeriesDir)
 	if err := w.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"testing"
 )
 
@@ -51,6 +52,77 @@ func TestEnqueueDuplicateBlocked(t *testing.T) {
 	}
 	if !errors.Is(err, ErrAlreadyQueued) {
 		t.Errorf("expected ErrAlreadyQueued, got %v", err)
+	}
+}
+
+func TestSourceQueueAllowsDistinctIDsAndClaimsBySource(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.EnqueueJob(ctx, "vod", 100, "/iptv/movie.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 100, "movie", "/mediathek/movie.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 100, "movie", "/duplicate.mkv"); !errors.Is(err, ErrAlreadyQueued) {
+		t.Fatalf("duplicate mediathek job error = %v, want ErrAlreadyQueued", err)
+	}
+
+	mediathekJob, err := s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mediathekJob == nil || mediathekJob.Source != SourceMediathek || mediathekJob.ContentType != "movie" {
+		t.Fatalf("Mediathek claim = %+v", mediathekJob)
+	}
+	iptvJob, err := s.ClaimNextForSource(ctx, SourceIPTV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iptvJob == nil || iptvJob.Source != SourceIPTV || iptvJob.ContentType != "movie" {
+		t.Fatalf("IPTV claim = %+v", iptvJob)
+	}
+}
+
+func TestClaimNextForSourceRejectsUnknownSource(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.ClaimNextForSource(context.Background(), "other"); err == nil {
+		t.Fatal("unsupported source was accepted")
+	}
+}
+
+func TestRequeueInterruptedJobsForSourceIsIsolated(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	iptvID, err := s.EnqueueJob(ctx, "vod", 100, "/iptv.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediathekID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 100, "movie", "/mediathek.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNextForSource(ctx, SourceIPTV); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNextForSource(ctx, SourceMediathek); err != nil {
+		t.Fatal(err)
+	}
+
+	if count, err := s.RequeueInterruptedJobsForSource(ctx, SourceMediathek); err != nil || count != 1 {
+		t.Fatalf("requeued count = %d, err = %v; want 1 interrupted Mediathek job", count, err)
+	}
+	iptvStatus, err := s.GetJobStatus(ctx, iptvID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediathekStatus, err := s.GetJobStatus(ctx, mediathekID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iptvStatus != "active" || mediathekStatus != "pending" {
+		t.Fatalf("statuses after source recovery: IPTV=%q Mediathek=%q", iptvStatus, mediathekStatus)
 	}
 }
 
@@ -372,6 +444,111 @@ func TestRetryCancelledJob(t *testing.T) {
 	}
 }
 
+func TestMediathekRedownloadConfirmationAndDestinationRetry(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	completedID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "episode", 801, "series_episode", "/series/Show - S01E01.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteJob(ctx, completedID); err != nil {
+		t.Fatal(err)
+	}
+	failedID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "episode", 801, "series_episode", "/series/Show - S01E01.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailJob(ctx, failedID, "destination already exists: /series/Show - S01E01.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := s.CompletedJobKeysBySource(ctx, SourceMediathek)
+	if err != nil || !completed[JobStatusKey("episode", 801)] {
+		t.Fatalf("completed job lookup = %v, err=%v", completed, err)
+	}
+	if err := s.RequestMediathekJobRedownload(ctx, failedID); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.ListJobs(ctx, "pending")
+	if err != nil || len(jobs) != 1 || jobs[0].ID != failedID ||
+		jobs[0].Phase != "awaiting_confirmation" || jobs[0].OverwriteAllowed {
+		t.Fatalf("requested redownload jobs = %+v, err=%v", jobs, err)
+	}
+	if claimed, err := s.ClaimNextForSource(ctx, SourceMediathek); err != nil || claimed != nil {
+		t.Fatalf("unconfirmed redownload claim = %+v, err=%v", claimed, err)
+	}
+	if err := s.ConfirmMediathekRedownload(ctx, failedID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil || claimed == nil || !claimed.OverwriteAllowed {
+		t.Fatalf("confirmed redownload claim = %+v, err=%v", claimed, err)
+	}
+
+	retryID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 802, "movie", "/movies/Film.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailJob(ctx, retryID, "destination already exists: /movies/Film.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetryJob(ctx, retryID); err != nil {
+		t.Fatal(err)
+	}
+	retryJob, err := s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil || retryJob == nil || retryJob.ID != retryID || !retryJob.OverwriteAllowed {
+		t.Fatalf("destination-conflict retry = %+v, err=%v", retryJob, err)
+	}
+
+	iptvID, err := s.EnqueueJob(ctx, "vod", 803, "/movies/IPTV.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailJob(ctx, iptvID, "destination already exists: /movies/IPTV.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetryJob(ctx, iptvID); err != nil {
+		t.Fatal(err)
+	}
+	iptvJob, err := s.ClaimNextForSource(ctx, SourceIPTV)
+	if err != nil || iptvJob == nil || iptvJob.OverwriteAllowed {
+		t.Fatalf("IPTV conflict retry = %+v, err=%v", iptvJob, err)
+	}
+}
+
+func TestMediathekJobPartPathsMigrateToPTSuffix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.EnqueueSourceJob(context.Background(), SourceMediathek, "episode", 901,
+		"series_episode", `Y:\Show\Season 03\Show - S03E01 - pt1.mkv`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().Exec(`UPDATE jobs SET dest_path=? WHERE id=?`,
+		`Y:\Show\Season 03\Show - S03E01 - part1.mkv`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	jobs, err := s.ListJobs(context.Background(), "pending")
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("migrated jobs = %+v, err=%v", jobs, err)
+	}
+	want := `Y:\Show\Season 03\Show - S03E01 - pt1.mkv`
+	if jobs[0].DestPath != want {
+		t.Fatalf("migrated destination = %q, want %q", jobs[0].DestPath, want)
+	}
+}
+
 func TestFailJobAfterMaxAttempts(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -391,5 +568,86 @@ func TestFailJobAfterMaxAttempts(t *testing.T) {
 	}
 	if _, err := s.EnqueueJob(ctx, "vod", 100, "/p"); err != nil {
 		t.Errorf("re-enqueue after failure: %v", err)
+	}
+}
+
+func TestRemoveMediathekEpisodeJobsAndDeleteCompletedJobs(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	items := []MediathekItemRow{
+		{ExternalKey: "show-s1-pending", ContentType: "unknown", Title: "Episode 1"},
+		{ExternalKey: "show-s1-completed", ContentType: "unknown", Title: "Episode 2"},
+		{ExternalKey: "show-s2-pending", ContentType: "unknown", Title: "Episode 3"},
+		{ExternalKey: "other-show-pending", ContentType: "unknown", Title: "Episode 4"},
+	}
+	if err := s.UpsertMediathekItems(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	type queuedItem struct {
+		key    string
+		title  string
+		season int
+	}
+	queued := []queuedItem{
+		{key: "show-s1-pending", title: "Testserie", season: 1},
+		{key: "show-s1-completed", title: "Testserie", season: 1},
+		{key: "show-s2-pending", title: "Testserie", season: 2},
+		{key: "other-show-pending", title: "Andere Serie", season: 1},
+	}
+	jobIDs := make(map[string]int64, len(queued))
+	for index, item := range queued {
+		stored, err := s.GetMediathekItemByExternalKey(ctx, item.key)
+		if err != nil || stored == nil {
+			t.Fatalf("load Mediathek item %q = %+v, err=%v", item.key, stored, err)
+		}
+		season, episode := item.season, index+1
+		if err := s.SetMediathekMapping(ctx, stored.ID, "series_episode", item.title, &season, &episode); err != nil {
+			t.Fatal(err)
+		}
+		jobID, err := s.EnqueueMediathekItem(ctx, stored.ID, "/series/"+item.key+".mkv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobIDs[item.key] = jobID
+	}
+	if err := s.CompleteJob(ctx, jobIDs["show-s1-completed"]); err != nil {
+		t.Fatal(err)
+	}
+	completedIPTVID, err := s.EnqueueJob(ctx, "vod", 987, "/movies/completed.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteJob(ctx, completedIPTVID); err != nil {
+		t.Fatal(err)
+	}
+
+	season := 1
+	removed, err := s.RemoveMediathekEpisodeJobs(ctx, " Testserie ", &season)
+	if err != nil || removed != 1 {
+		t.Fatalf("removed Mediathek season jobs = %d, err=%v; want 1", removed, err)
+	}
+	if status, err := s.GetJobStatus(ctx, jobIDs["show-s1-completed"]); err != nil || status != "completed" {
+		t.Fatalf("completed season job status = %q, err=%v", status, err)
+	}
+	if status, err := s.GetJobStatus(ctx, jobIDs["show-s2-pending"]); err != nil || status != "pending" {
+		t.Fatalf("other-season job status = %q, err=%v", status, err)
+	}
+
+	removed, err = s.RemoveMediathekEpisodeJobs(ctx, "Testserie", nil)
+	if err != nil || removed != 1 {
+		t.Fatalf("removed Mediathek series jobs = %d, err=%v; want 1", removed, err)
+	}
+	if status, err := s.GetJobStatus(ctx, jobIDs["other-show-pending"]); err != nil || status != "pending" {
+		t.Fatalf("other-series job status = %q, err=%v", status, err)
+	}
+
+	removed, err = s.DeleteCompletedJobs(ctx)
+	if err != nil || removed != 2 {
+		t.Fatalf("deleted completed jobs = %d, err=%v; want 2", removed, err)
+	}
+	for _, id := range []int64{jobIDs["show-s1-completed"], completedIPTVID} {
+		if status, err := s.GetJobStatus(ctx, id); err != nil || status != "" {
+			t.Fatalf("deleted completed job %d status = %q, err=%v", id, status, err)
+		}
 	}
 }

@@ -10,7 +10,7 @@ import (
 // EnsureFFmpeg returns an error if ffmpeg is not available on PATH.
 func EnsureFFmpeg() error {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return fmt.Errorf("ffmpeg not found on PATH; install with `brew install ffmpeg`")
+		return fmt.Errorf("ffmpeg not found on PATH: %w", err)
 	}
 	return nil
 }

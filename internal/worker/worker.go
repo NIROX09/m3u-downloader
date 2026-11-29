@@ -17,6 +17,7 @@ import (
 	"github.com/Thiritin/m3u-downloader/internal/downloader"
 	"github.com/Thiritin/m3u-downloader/internal/nas"
 	"github.com/Thiritin/m3u-downloader/internal/pause"
+	"github.com/Thiritin/m3u-downloader/internal/plex"
 	"github.com/Thiritin/m3u-downloader/internal/remux"
 	"github.com/Thiritin/m3u-downloader/internal/store"
 )
@@ -27,8 +28,14 @@ type SidecarFn func(ctx context.Context, j store.JobRow) error
 // ResolveFn turns a job into a fully-qualified provider URL.
 type ResolveFn func(j store.JobRow) (string, error)
 
+type DownloadFn func(ctx context.Context, job store.JobRow, url, dest string, progress downloader.ProgressFunc) (alreadyRemuxed bool, err error)
+
 type Worker struct {
 	Store          *store.Store
+	Source         string
+	Concurrency    int
+	NoOverwrite    bool
+	Download       DownloadFn
 	UserAgent      string
 	MoviesDir      string // configured root for VOD output; must exist (mount check)
 	SeriesDir      string // configured root for series output; must exist (mount check)
@@ -82,7 +89,8 @@ func isDestinationUnavailable(err error) bool {
 // Run keeps provider downloads serial while allowing completed downloads to
 // remux and transfer in the background.
 func (w *Worker) Run(ctx context.Context) error {
-	requeued, err := w.Store.RequeueInterruptedJobs(ctx)
+	source := w.source()
+	requeued, err := w.Store.RequeueInterruptedJobsForSource(ctx, source)
 	if err != nil {
 		return fmt.Errorf("recover interrupted jobs: %w", err)
 	}
@@ -103,6 +111,30 @@ func (w *Worker) Run(ctx context.Context) error {
 	if w.NAS != nil {
 		go w.NAS.Run(ctx)
 	}
+	concurrency := w.Concurrency
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	var loops sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		loops.Add(1)
+		go func() {
+			defer loops.Done()
+			w.runLoop(ctx, source)
+		}()
+	}
+	loops.Wait()
+	return ctx.Err()
+}
+
+func (w *Worker) source() string {
+	if w.Source == "" {
+		return store.SourceIPTV
+	}
+	return w.Source
+}
+
+func (w *Worker) runLoop(ctx context.Context, source string) {
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	var pipelines sync.WaitGroup
@@ -111,7 +143,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			pipelines.Wait()
-			return ctx.Err()
+			return
 		default:
 		}
 
@@ -122,7 +154,7 @@ func (w *Worker) Run(ctx context.Context) error {
 				select {
 				case <-ctx.Done():
 					pipelines.Wait()
-					return ctx.Err()
+					return
 				case <-tick.C:
 					continue
 				}
@@ -131,7 +163,7 @@ func (w *Worker) Run(ctx context.Context) error {
 				select {
 				case <-ctx.Done():
 					pipelines.Wait()
-					return ctx.Err()
+					return
 				case <-tick.C:
 					continue
 				}
@@ -144,16 +176,16 @@ func (w *Worker) Run(ctx context.Context) error {
 			case <-ctx.Done():
 				timer.Stop()
 				pipelines.Wait()
-				return ctx.Err()
+				return
 			case <-timer.C:
 			}
 		}
 
-		job, err := w.Store.ClaimNext(ctx)
+		job, err := w.Store.ClaimNextForSource(ctx, source)
 		if err != nil {
 			if ctx.Err() != nil {
 				pipelines.Wait()
-				return ctx.Err()
+				return
 			}
 			w.log().Error("claim", "err", err)
 			continue
@@ -162,7 +194,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				pipelines.Wait()
-				return ctx.Err()
+				return
 			case <-tick.C:
 				continue
 			}
@@ -193,7 +225,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			}
 		case <-ctx.Done():
 			pipelines.Wait()
-			return ctx.Err()
+			return
 		}
 	}
 }
@@ -208,7 +240,7 @@ func (w *Worker) processOne(ctx context.Context) error {
 			return nil
 		}
 	}
-	job, err := w.Store.ClaimNext(ctx)
+	job, err := w.Store.ClaimNextForSource(ctx, w.source())
 	if err != nil {
 		return fmt.Errorf("claim: %w", err)
 	}
@@ -256,7 +288,7 @@ func (w *Worker) processClaimedJob(ctx context.Context, job store.JobRow, onDown
 	}
 
 	// Provider connection-limit hit: wait and requeue WITHOUT consuming an attempt.
-	if errors.Is(runErr, downloader.ErrConnectionLimit) {
+	if errors.Is(runErr, downloader.ErrConnectionLimit) && w.source() == store.SourceIPTV {
 		w.log().Info("connection limit hit; sleeping 30s before requeue", "id", job.ID)
 		select {
 		case <-ctx.Done():
@@ -349,6 +381,14 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 	if processingRoot == "" {
 		processingRoot = root
 	}
+	overwriteAllowed := job.Source == store.SourceMediathek && job.OverwriteAllowed
+	if w.NoOverwrite && !overwriteAllowed {
+		if _, err := os.Lstat(job.DestPath); err == nil {
+			return errPermanent{fmt.Errorf("destination already exists: %s", job.DestPath)}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return errDestinationUnavailable{fmt.Errorf("check destination: %w", err)}
+		}
+	}
 	relative, err := relativeLibraryPath(finalRoot, job.DestPath)
 	if err != nil {
 		relative, err = relativeLibraryPath(processingRoot, job.DestPath)
@@ -358,6 +398,10 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 		return errPermanent{fmt.Errorf("job destination cannot be mapped to temporary or final library roots")}
 	}
 	tempDest := filepath.Join(processingRoot, relative) + ".processing"
+	if w.NoOverwrite {
+		tempDest = filepath.Join(processingRoot, ".mediathek-jobs",
+			fmt.Sprintf("%d", job.ID), filepath.Base(relative)+".processing")
+	}
 	if err := os.MkdirAll(filepath.Dir(tempDest), 0o755); err != nil {
 		return errPermanent{fmt.Errorf("mkdir temporary destination: %w", err)}
 	}
@@ -381,7 +425,10 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 		if err := os.MkdirAll(filepath.Dir(job.DestPath), 0o755); err != nil {
 			return errDestinationUnavailable{fmt.Errorf("mkdir final destination: %w", err)}
 		}
-		if err := copyCompletedFile(ctx, tempDest, job.DestPath); err != nil {
+		if err := w.copyFinalFile(ctx, tempDest, job.DestPath, overwriteAllowed); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return errPermanent{fmt.Errorf("destination already exists: %s", job.DestPath)}
+			}
 			if isPaused() {
 				return ErrPaused
 			}
@@ -407,7 +454,13 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 	progress := func(got, total int64) {
 		_ = w.Store.UpdateProgress(ctx, job.ID, got, total)
 	}
-	if err := d.Download(ctx, url, tmp, progress); err != nil {
+	alreadyRemuxed := false
+	if w.Download != nil {
+		alreadyRemuxed, err = w.Download(ctx, job, url, tmp, progress)
+	} else {
+		err = d.Download(ctx, url, tmp, progress)
+	}
+	if err != nil {
 		if isPaused() {
 			return ErrPaused
 		}
@@ -420,7 +473,7 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 		return errPermanent{fmt.Errorf("provider returned empty file (title not actually available)")}
 	}
 
-	if w.Remux {
+	if w.Remux && !alreadyRemuxed {
 		_ = w.Store.SetJobPhase(ctx, job.ID, "remux")
 		if onDownloadComplete != nil {
 			onDownloadComplete()
@@ -445,6 +498,13 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 			onDownloadComplete()
 		}
 	}
+	if fi, err := os.Stat(tempDest); err != nil || fi.Size() == 0 {
+		_ = os.Remove(tempDest)
+		if err != nil {
+			return fmt.Errorf("verify downloaded file: %w", err)
+		}
+		return errPermanent{errors.New("download produced an empty file")}
+	}
 	if _, err := os.Stat(finalRoot); err != nil {
 		return errDestinationUnavailable{fmt.Errorf("final destination unavailable: %s: %w", finalRoot, err)}
 	}
@@ -458,7 +518,10 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 	if err := os.MkdirAll(filepath.Dir(job.DestPath), 0o755); err != nil {
 		return errDestinationUnavailable{fmt.Errorf("mkdir final destination: %w", err)}
 	}
-	if err := copyCompletedFile(ctx, tempDest, job.DestPath); err != nil {
+	if err := w.copyFinalFile(ctx, tempDest, job.DestPath, overwriteAllowed); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errPermanent{fmt.Errorf("destination already exists: %s", job.DestPath)}
+		}
 		if isPaused() {
 			return ErrPaused
 		}
@@ -469,6 +532,23 @@ func (w *Worker) runJob(parent context.Context, job store.JobRow, onDownloadComp
 	if w.Sidecars != nil {
 		if err := w.Sidecars(ctx, job); err != nil {
 			w.log().Warn("sidecars failed (non-fatal)", "id", job.ID, "err", err)
+		}
+	}
+	return nil
+}
+
+func (w *Worker) copyFinalFile(ctx context.Context, src, dst string, overwriteAllowed bool) error {
+	if w.NoOverwrite && !overwriteAllowed {
+		return copyCompletedFileNoOverwrite(ctx, src, dst)
+	}
+	if err := copyCompletedFile(ctx, src, dst); err != nil {
+		return err
+	}
+	if overwriteAllowed {
+		if legacyPath, ok := plex.LegacyEpisodePartPath(dst); ok {
+			if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove old multipart filename %s: %w", legacyPath, err)
+			}
 		}
 	}
 	return nil
@@ -527,10 +607,53 @@ func copyCompletedFile(ctx context.Context, src, dst string) error {
 		return err
 	}
 	if err := os.Rename(part, dst); err != nil {
+		if _, statErr := os.Lstat(dst); statErr == nil {
+			if removeErr := os.Remove(dst); removeErr != nil {
+				_ = os.Remove(part)
+				return fmt.Errorf("remove existing destination for replacement: %w", removeErr)
+			}
+			if replaceErr := os.Rename(part, dst); replaceErr != nil {
+				return fmt.Errorf("install replacement after removing existing destination: %w", replaceErr)
+			}
+			return nil
+		}
 		_ = os.Remove(part)
 		return err
 	}
 	return nil
+}
+
+func copyCompletedFileNoOverwrite(ctx context.Context, src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	part := dst + ".part"
+	out, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, &contextReader{ctx: ctx, reader: in}); err != nil {
+		out.Close()
+		_ = os.Remove(part)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		_ = os.Remove(part)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(part)
+		return err
+	}
+	if err := os.Link(part, dst); err != nil {
+		_ = os.Remove(part)
+		return err
+	}
+	return os.Remove(part)
 }
 
 type contextReader struct {

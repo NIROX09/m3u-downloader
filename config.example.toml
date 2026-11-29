@@ -33,6 +33,16 @@ max_retries     = 3
 # exceed array length).
 backoff_seconds = [5, 30, 120]
 
+[mediathek]
+# The MediathekViewWeb API is independent of the desktop program.
+enabled = false
+api_url = "https://mediathekviewweb.de/api/query"
+sync_interval_hours = 6
+worker_concurrency = 1
+# Local PC staging paths; configure these before enabling the integration.
+temp_movie_path = "C:\\PlexMediaManager\\temp\\Mediathek\\Movies"
+temp_series_path = "C:\\PlexMediaManager\\temp\\Mediathek\\Series"
+
 [nas]
 # Optional Windows SMB watchdog. Credentials are intentionally not stored here.
 # Windows uses saved network credentials or existing credential-manager entries.
@@ -44,3 +54,19 @@ movies_mount = "Z:"
 series_mount = "Y:"
 check_interval_seconds = 30
 reconnect_interval_seconds = 60
+
+[disc]
+# Disc support is not enabled until a compatible reader is configured.
+enabled = false
+drive = "E:"
+staging_dir = "C:\\PlexMediaManager\\temp\\Discs"
+
+[disc.file_processing]
+# File processor for already-staged local media files. FreeMKV is an optional,
+# file-only alternative; it never receives an optical-drive or image source.
+provider = "freemkv"
+# Set to the absolute path of the verified official FreeMKV CLI executable.
+# No key-source or drive options are passed.
+freemkv_path = "C:\\PlexMediaManager\\tools\\freemkv\\freemkv.exe"
+# Maximum time for one FreeMKV file remux (1 second to 24 hours).
+timeout_seconds = 21600
