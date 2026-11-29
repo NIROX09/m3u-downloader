@@ -18,7 +18,10 @@ import (
 	"time"
 
 	"github.com/Thiritin/m3u-downloader/internal/catalog"
+	"github.com/Thiritin/m3u-downloader/internal/disc"
+	"github.com/Thiritin/m3u-downloader/internal/mediathek"
 	"github.com/Thiritin/m3u-downloader/internal/pause"
+	"github.com/Thiritin/m3u-downloader/internal/plex"
 	"github.com/Thiritin/m3u-downloader/internal/store"
 	"github.com/Thiritin/m3u-downloader/internal/xtream"
 )
@@ -27,14 +30,353 @@ import (
 var frontendFiles embed.FS
 
 type Server struct {
-	store      *store.Store
-	xtream     *xtream.Client
-	enqueueCfg catalog.EnqueueConfig
-	pauses     *pause.Controller
+	store         *store.Store
+	xtream        *xtream.Client
+	mediathek     *mediathek.Client
+	mediathekSync *mediathek.Synchronizer
+	enqueueCfg    catalog.EnqueueConfig
+	pauses        *pause.Controller
+	discEnabled   bool
+	discDrive     string
+	discStaging   string
+	discReader    disc.Reader
+}
+
+func (s *Server) SetDiscConfig(enabled bool, drive, stagingDir string) {
+	s.discEnabled = enabled
+	s.discDrive = drive
+	s.discStaging = stagingDir
+}
+
+func (s *Server) SetDiscReader(reader disc.Reader) {
+	if reader == nil {
+		s.discReader = disc.UnavailableReader{}
+		return
+	}
+	s.discReader = reader
 }
 
 func (s *Server) SetPauseController(controller *pause.Controller) {
 	s.pauses = controller
+}
+
+func (s *Server) SetMediathekClient(client *mediathek.Client) {
+	s.mediathek = client
+}
+
+func (s *Server) SetMediathekSynchronizer(synchronizer *mediathek.Synchronizer) {
+	s.mediathekSync = synchronizer
+}
+
+func (s *Server) handleDiscStatus(w http.ResponseWriter, r *http.Request) {
+	mode, err := s.store.GetDiscMode(r.Context())
+	if err != nil {
+		http.Error(w, "disc mode unavailable", http.StatusInternalServerError)
+		return
+	}
+	jobs, err := s.store.ListDiscJobs(r.Context())
+	if err != nil {
+		http.Error(w, "disc jobs unavailable", http.StatusInternalServerError)
+		return
+	}
+	publicJobs := make([]discJobResponse, 0, len(jobs))
+	for _, job := range jobs {
+		publicJobs = append(publicJobs, discJobResponse{
+			ID: job.ID, MediaType: job.MediaType, Mode: job.Mode,
+			ItemType: job.ItemType, Title: job.Title, ParentTitle: job.ParentTitle,
+			ExtraScope: job.ExtraScope, ExtraCategory: job.ExtraCategory, Year: job.Year,
+			SeriesTitle: job.SeriesTitle, SeasonNumber: job.SeasonNumber,
+			EpisodeNumber: job.EpisodeNumber, Status: job.Status, Phase: job.Phase,
+			ProgressBytes: job.ProgressBytes, TotalBytes: job.TotalBytes,
+			LastError: job.LastError, CreatedAt: job.CreatedAt,
+		})
+	}
+
+	var stagingSpace *disc.StorageSpace
+	stagingSpaceError := ""
+	if strings.TrimSpace(s.discStaging) != "" {
+		space, spaceErr := disc.StorageSpaceForPath(s.discStaging)
+		if spaceErr != nil {
+			log.Printf("disc staging space unavailable: %v", spaceErr)
+			stagingSpaceError = "Staging-Speicherplatz konnte nicht geprüft werden."
+		} else {
+			stagingSpace = &space
+		}
+	}
+
+	reader := s.discReader
+	if reader == nil {
+		reader = disc.UnavailableReader{}
+	}
+	state := "reader_error"
+	message := "Disc-Laufwerk konnte nicht abgefragt werden."
+	readerAvailable := false
+	readyForNext := false
+	drives, readerErr := reader.ListDrives(r.Context())
+	if errors.Is(readerErr, disc.ErrReaderUnavailable) {
+		state = "reader_unavailable"
+		message = readerErr.Error()
+	} else if readerErr != nil {
+		message = readerErr.Error()
+	} else if len(drives) == 0 {
+		state = "no_drive"
+		message = "Kein optisches Laufwerk erkannt."
+	} else {
+		readerAvailable = true
+		hasMedia := false
+		for _, drive := range drives {
+			hasMedia = hasMedia || drive.MediaPresent
+		}
+		switch {
+		case hasMedia:
+			state = "media_detected"
+			switch {
+			case !s.discEnabled:
+				message = "Disc erkannt; Disc-Verarbeitung ist deaktiviert."
+			case s.discDrive == "" || s.discStaging == "":
+				message = "Disc erkannt; Laufwerk und lokaler Staging-Ordner müssen konfiguriert werden."
+			default:
+				message = "Disc erkannt; Titel-Auslesen ist noch nicht verfügbar."
+			}
+		case !s.discEnabled:
+			state = "disabled"
+			message = "Optisches Laufwerk erkannt; Disc-Verarbeitung ist deaktiviert."
+		case s.discDrive == "" || s.discStaging == "":
+			state = "not_configured"
+			message = "Laufwerk und lokaler Staging-Ordner müssen konfiguriert werden."
+		default:
+			state = "drive_detected"
+			message = "Optisches Laufwerk erkannt; keine Disc eingelegt."
+		}
+		readyForNext = canReadNextDisc(
+			s.discEnabled && s.discDrive != "" && s.discStaging != "",
+			drives,
+			jobs,
+		)
+	}
+	writeJSON(w, map[string]any{
+		"mode":                mode,
+		"configured":          s.discEnabled && s.discDrive != "" && s.discStaging != "",
+		"reader_available":    readerAvailable,
+		"drive_state":         state,
+		"ready_for_next":      readyForNext,
+		"message":             message,
+		"staging_space":       stagingSpace,
+		"staging_space_error": stagingSpaceError,
+		"drives":              drives,
+		"jobs":                publicJobs,
+	})
+}
+
+func canReadNextDisc(configured bool, drives []disc.Drive, jobs []store.DiscJobRow) bool {
+	if !configured || len(drives) == 0 {
+		return false
+	}
+	for _, drive := range drives {
+		if drive.MediaPresent {
+			return false
+		}
+	}
+	for _, job := range jobs {
+		if job.Mode == "quick" &&
+			(job.Status == "pending" || job.Status == "active" || job.Status == "failed") {
+			return false
+		}
+	}
+	return true
+}
+
+type discJobResponse struct {
+	ID            int64  `json:"id"`
+	MediaType     string `json:"media_type"`
+	Mode          string `json:"mode"`
+	ItemType      string `json:"item_type"`
+	Title         string `json:"title"`
+	Year          int    `json:"year"`
+	SeriesTitle   string `json:"series_title"`
+	SeasonNumber  int    `json:"season_number"`
+	EpisodeNumber int    `json:"episode_number"`
+	ParentTitle   string `json:"parent_title"`
+	ExtraScope    string `json:"extra_scope"`
+	ExtraCategory string `json:"extra_category"`
+	Status        string `json:"status"`
+	Phase         string `json:"phase"`
+	ProgressBytes int64  `json:"progress_bytes"`
+	TotalBytes    int64  `json:"total_bytes"`
+	LastError     string `json:"last_error"`
+	CreatedAt     int64  `json:"created_at"`
+}
+
+func (s *Server) handleSetDiscMode(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var input struct {
+		Mode string `json:"mode"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.SetDiscMode(r.Context(), input.Mode); err != nil {
+		if errors.Is(err, store.ErrInvalidDiscMode) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSON(w, map[string]string{"mode": input.Mode})
+}
+
+type discMappingRequest struct {
+	ItemType      string `json:"item_type"`
+	Title         string `json:"title"`
+	ParentTitle   string `json:"parent_title"`
+	Year          int    `json:"year"`
+	SeriesTitle   string `json:"series_title"`
+	SeasonNumber  int    `json:"season_number"`
+	EpisodeNumber int    `json:"episode_number"`
+	ExtraCategory string `json:"extra_category"`
+	ExtraScope    string `json:"extra_scope"`
+}
+
+func (s *Server) handleMapDiscJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.Error(w, "invalid disc job id", http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var input discMappingRequest
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(input.Title) == "" {
+		http.Error(w, "title is required", http.StatusBadRequest)
+		return
+	}
+
+	var destPath string
+	mapping := store.DiscJobMapping{
+		ItemType: input.ItemType, Title: strings.TrimSpace(input.Title),
+		ParentTitle: strings.TrimSpace(input.ParentTitle), Year: input.Year,
+		SeriesTitle:  strings.TrimSpace(input.SeriesTitle),
+		SeasonNumber: input.SeasonNumber, EpisodeNumber: input.EpisodeNumber,
+		ExtraScope: input.ExtraScope, ExtraCategory: input.ExtraCategory,
+	}
+	switch input.ItemType {
+	case "movie":
+		if s.enqueueCfg.MoviesDir == "" {
+			http.Error(w, "movie library path is not configured", http.StatusConflict)
+			return
+		}
+		if plex.Sanitize(mapping.Title) == "" {
+			http.Error(w, "movie title is invalid", http.StatusBadRequest)
+			return
+		}
+		destPath = plex.MoviePath(s.enqueueCfg.MoviesDir, mapping.Title, mapping.Year)
+	case "episode":
+		if s.enqueueCfg.SeriesDir == "" {
+			http.Error(w, "series library path is not configured", http.StatusConflict)
+			return
+		}
+		if plex.Sanitize(mapping.SeriesTitle) == "" || mapping.SeasonNumber < 0 || mapping.EpisodeNumber < 1 {
+			http.Error(w, "episode mapping requires series, non-negative season, and positive episode", http.StatusBadRequest)
+			return
+		}
+		destPath = plex.EpisodePath(s.enqueueCfg.SeriesDir, mapping.SeriesTitle,
+			mapping.SeasonNumber, mapping.EpisodeNumber)
+	case "extra":
+		if input.ExtraCategory == "" {
+			http.Error(w, "extra_category is required", http.StatusBadRequest)
+			return
+		}
+		switch input.ExtraScope {
+		case "movie":
+			if plex.Sanitize(mapping.ParentTitle) == "" {
+				http.Error(w, "movie extra requires a valid parent_title", http.StatusBadRequest)
+				return
+			}
+			if s.enqueueCfg.MoviesDir == "" {
+				http.Error(w, "movie library path is not configured", http.StatusConflict)
+				return
+			}
+			destPath, err = plex.MovieExtraPath(s.enqueueCfg.MoviesDir, mapping.ParentTitle,
+				mapping.Year, mapping.Title, input.ExtraCategory)
+		case "series":
+			if plex.Sanitize(mapping.SeriesTitle) == "" || mapping.SeasonNumber < 0 {
+				http.Error(w, "series extra requires a valid series and non-negative season", http.StatusBadRequest)
+				return
+			}
+			if s.enqueueCfg.SeriesDir == "" {
+				http.Error(w, "series library path is not configured", http.StatusConflict)
+				return
+			}
+			if mapping.EpisodeNumber > 0 {
+				destPath, err = plex.EpisodeExtraPath(s.enqueueCfg.SeriesDir,
+					mapping.SeriesTitle, mapping.SeasonNumber, mapping.EpisodeNumber,
+					input.ExtraCategory)
+			} else {
+				destPath, err = plex.SeriesExtraPath(s.enqueueCfg.SeriesDir,
+					mapping.SeriesTitle, mapping.SeasonNumber, mapping.Title,
+					input.ExtraCategory)
+			}
+		default:
+			http.Error(w, "extra_scope must be movie or series", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	default:
+		http.Error(w, "item_type must be movie, episode, or extra", http.StatusBadRequest)
+		return
+	}
+	mapping.DestPath = destPath
+	if err := s.store.MapDiscJob(r.Context(), id, mapping); err != nil {
+		if errors.Is(err, store.ErrDiscJobNotEditable) {
+			http.Error(w, err.Error(), http.StatusConflict)
+		} else {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
+		return
+	}
+	writeJSON(w, map[string]any{"updated": true, "job_id": id})
+}
+
+func (s *Server) handleCancelDiscJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.Error(w, "invalid disc job id", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.CancelDiscJob(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrDiscJobNotEditable) {
+			http.Error(w, err.Error(), http.StatusConflict)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSON(w, map[string]any{"cancelled": true, "job_id": id})
+}
+
+func (s *Server) handleRetryDiscJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.Error(w, "invalid disc job id", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.RetryDiscJob(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrDiscJobNotRetryable) {
+			http.Error(w, err.Error(), http.StatusConflict)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSON(w, map[string]any{"retried": true, "job_id": id})
 }
 
 func (s *Server) handleListPauses(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +431,7 @@ func New(st *store.Store, xc *xtream.Client, cfg catalog.EnqueueConfig) *Server 
 		xtream:     xc,
 		enqueueCfg: cfg,
 		pauses:     pause.New(st.DB()),
+		discReader: disc.UnavailableReader{},
 	}
 }
 
@@ -122,12 +465,27 @@ func (s *Server) Handler(frontend fs.FS) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
+	mux.HandleFunc("GET /api/discs", s.handleDiscStatus)
+	mux.HandleFunc("POST /api/discs/mode", s.handleSetDiscMode)
+	mux.HandleFunc("PATCH /api/discs/jobs/{id}/mapping", s.handleMapDiscJob)
+	mux.HandleFunc("POST /api/discs/jobs/{id}/cancel", s.handleCancelDiscJob)
+	mux.HandleFunc("POST /api/discs/jobs/{id}/retry", s.handleRetryDiscJob)
 	mux.HandleFunc("GET /api/categories", s.handleCategories)
 	mux.HandleFunc("GET /api/catalog", s.handleCatalog)
 	mux.HandleFunc("GET /api/movie", s.handleMovie)
 	mux.HandleFunc("GET /api/cover/movie", s.handleMovieCover)
 	mux.HandleFunc("GET /api/series", s.handleSeries)
 	mux.HandleFunc("GET /api/episodes", s.handleEpisodes)
+	mux.HandleFunc("GET /api/mediathek/search", s.handleMediathekSearch)
+	mux.HandleFunc("GET /api/mediathek/items", s.handleMediathekItems)
+	mux.HandleFunc("GET /api/mediathek/series", s.handleMediathekSeries)
+	mux.HandleFunc("POST /api/mediathek/series/queue", s.handleQueueMediathekSeries)
+	mux.HandleFunc("POST /api/mediathek/items/{id}/classification", s.handleClassifyMediathekItem)
+	mux.HandleFunc("POST /api/mediathek/queue", s.handleQueueMediathekItem)
+	mux.HandleFunc("GET /api/mediathek/subscriptions", s.handleListMediathekSubscriptions)
+	mux.HandleFunc("POST /api/mediathek/subscriptions", s.handleCreateMediathekSubscription)
+	mux.HandleFunc("DELETE /api/mediathek/subscriptions/{id}", s.handleDeleteMediathekSubscription)
+	mux.HandleFunc("POST /api/mediathek/sync", s.handleSyncMediathekSubscriptions)
 	mux.HandleFunc("GET /api/queue/movie", s.handleMovieQueueStatus)
 	mux.HandleFunc("POST /api/queue/movie", s.handleQueueMovie)
 	mux.HandleFunc("DELETE /api/queue/movie", s.handleRemoveMovieFromQueue)
@@ -151,6 +509,421 @@ func (s *Server) Handler(frontend fs.FS) (http.Handler, error) {
 
 	mux.Handle("GET /", http.FileServer(http.FS(frontend)))
 	return mux, nil
+}
+
+func (s *Server) handleMediathekSearch(w http.ResponseWriter, r *http.Request) {
+	if s.mediathek == nil {
+		http.Error(w, "MediathekViewWeb integration is disabled", http.StatusServiceUnavailable)
+		return
+	}
+	query := r.URL.Query()
+	size := 50
+	if raw := query.Get("size"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 1000 {
+			http.Error(w, "size must be between 1 and 1000", http.StatusBadRequest)
+			return
+		}
+		size = value
+	}
+	offset := 0
+	if raw := query.Get("offset"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 0 {
+			http.Error(w, "offset must be a non-negative integer", http.StatusBadRequest)
+			return
+		}
+		offset = value
+	}
+
+	terms := make([]mediathek.QueryTerm, 0, 2)
+	if text := strings.TrimSpace(query.Get("q")); text != "" {
+		terms = append(terms, mediathek.QueryTerm{
+			Fields: []string{"topic", "title"},
+			Query:  text,
+		})
+	}
+	if channel := strings.TrimSpace(query.Get("channel")); channel != "" {
+		terms = append(terms, mediathek.QueryTerm{
+			Fields: []string{"channel"},
+			Query:  channel,
+		})
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	response, err := searchMediathekResults(ctx, s.mediathek, mediathek.SearchQuery{
+		Queries: terms,
+		Size:    size,
+		Offset:  offset,
+	})
+	if err != nil {
+		var apiErr *mediathek.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusServiceUnavailable {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		} else {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+		}
+		return
+	}
+
+	items := make([]store.MediathekItemRow, 0, len(response.Results))
+	for _, result := range response.Results {
+		if mediathek.IsAudioDescription(result.Title) {
+			continue
+		}
+		items = append(items, store.MediathekItemRow{
+			ExternalKey: result.ExternalKey,
+			ContentType: string(result.ContentType),
+			Channel:     result.Channel,
+			Topic:       result.Topic,
+			Title:       result.Title,
+			Description: result.Description,
+			Timestamp:   result.Timestamp,
+			Duration:    result.Duration,
+			Size:        result.Size,
+			VideoHDURL:  result.VideoHDURL,
+			VideoURL:    result.VideoURL,
+			VideoLowURL: result.VideoLowURL,
+			WebsiteURL:  result.WebsiteURL,
+			SubtitleURL: result.SubtitleURL,
+			RawMetadata: string(result.RawMetadata),
+		})
+	}
+	if err := s.store.UpsertMediathekItems(ctx, items); err != nil {
+		http.Error(w, fmt.Sprintf("persist MediathekViewWeb results: %v", err), http.StatusInternalServerError)
+		return
+	}
+	storedItems := make([]store.MediathekItemRow, 0, len(items))
+	for _, item := range items {
+		stored, err := s.store.GetMediathekItemByExternalKey(ctx, item.ExternalKey)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("load MediathekViewWeb result: %v", err), http.StatusInternalServerError)
+			return
+		}
+		if stored == nil {
+			http.Error(w, "persisted MediathekViewWeb result was not found", http.StatusInternalServerError)
+			return
+		}
+		if err := s.enrichMediathekItem(ctx, stored, false); err != nil {
+			http.Error(w, fmt.Sprintf("classify MediathekViewWeb result: %v", err), http.StatusInternalServerError)
+			return
+		}
+		storedItems = append(storedItems, *stored)
+	}
+	if err := s.addMediathekJobStatuses(ctx, storedItems); err != nil {
+		http.Error(w, fmt.Sprintf("load Mediathek job statuses: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"items":      storedItems,
+		"query_info": response.QueryInfo,
+	})
+}
+
+const mediathekAPIMaxPageSize = 200
+
+func searchMediathekResults(
+	ctx context.Context,
+	client *mediathek.Client,
+	query mediathek.SearchQuery,
+) (*mediathek.SearchResponse, error) {
+	if query.Size <= mediathekAPIMaxPageSize {
+		return client.Search(ctx, query)
+	}
+
+	response := &mediathek.SearchResponse{Results: make([]mediathek.Item, 0, query.Size)}
+	offset := query.Offset
+	for len(response.Results) < query.Size {
+		pageQuery := query
+		pageQuery.Offset = offset
+		pageQuery.Size = min(mediathekAPIMaxPageSize, query.Size-len(response.Results))
+		page, err := client.Search(ctx, pageQuery)
+		if err != nil {
+			return nil, err
+		}
+		if len(response.Results) == 0 {
+			response.QueryInfo = page.QueryInfo
+		}
+		if len(page.Results) == 0 {
+			break
+		}
+		response.Results = append(response.Results, page.Results...)
+		offset += len(page.Results)
+		if page.QueryInfo.TotalResults > 0 && int64(offset) >= page.QueryInfo.TotalResults {
+			break
+		}
+	}
+	return response, nil
+}
+
+func (s *Server) handleMediathekItems(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	page := 1
+	if raw := query.Get("page"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 {
+			http.Error(w, "page must be a positive integer", http.StatusBadRequest)
+			return
+		}
+		page = value
+	}
+	limit := 50
+	if raw := query.Get("limit"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 100 {
+			http.Error(w, "limit must be between 1 and 100", http.StatusBadRequest)
+			return
+		}
+		limit = value
+	}
+	items, total, err := s.store.ListMediathekItems(
+		r.Context(), query.Get("q"), query.Get("content_type"), limit, (page-1)*limit,
+	)
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidContentType) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		} else {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	filtered := items[:0]
+	for i := range items {
+		if mediathek.IsAudioDescription(items[i].Title) {
+			continue
+		}
+		if err := s.enrichMediathekItem(r.Context(), &items[i], false); err != nil {
+			http.Error(w, fmt.Sprintf("classify stored Mediathek result: %v", err), http.StatusInternalServerError)
+			return
+		}
+		filtered = append(filtered, items[i])
+	}
+	items = filtered
+	if err := s.addMediathekJobStatuses(r.Context(), items); err != nil {
+		http.Error(w, fmt.Sprintf("load Mediathek job statuses: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"items": items, "total": total, "page": page, "limit": limit,
+		"totalPages": (total + limit - 1) / limit,
+	})
+}
+
+func (s *Server) enrichMediathekItem(ctx context.Context, item *store.MediathekItemRow, forceSeries bool) error {
+	parsed := mediathek.ParseEpisodeTitle(item.Topic, item.Title)
+	if item.ContentType == "unknown" && (forceSeries || parsed.Numbered) {
+		var season, episode *int
+		if parsed.Numbered {
+			season = &parsed.SeasonNumber
+			episode = &parsed.EpisodeNumber
+		}
+		if err := s.store.SetMediathekMapping(
+			ctx, item.ID, "series_episode", item.Topic, season, episode,
+		); err != nil {
+			return err
+		}
+		item.ContentType = "series_episode"
+		item.SeriesTitle = item.Topic
+		if parsed.Numbered {
+			item.SeasonNumber = parsed.SeasonNumber
+			item.EpisodeNumber = parsed.EpisodeNumber
+		}
+	}
+	item.EpisodeTitle = parsed.Title
+	item.PartNumber = parsed.PartNumber
+	return nil
+}
+
+func (s *Server) addMediathekJobStatuses(ctx context.Context, items []store.MediathekItemRow) error {
+	statuses, err := s.store.JobStatusByMediaSource(ctx, store.SourceMediathek)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		kind := "vod"
+		if items[i].ContentType == "series_episode" {
+			kind = "episode"
+		}
+		items[i].JobStatus = statuses[store.JobStatusKey(kind, int(items[i].ID))]
+	}
+	return nil
+}
+
+func (s *Server) handleListMediathekSubscriptions(w http.ResponseWriter, r *http.Request) {
+	subscriptions, err := s.store.ListMediathekSubscriptions(r.Context())
+	if err != nil {
+		http.Error(w, fmt.Sprintf("list Mediathek subscriptions: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"subscriptions": subscriptions})
+}
+
+func (s *Server) handleCreateMediathekSubscription(w http.ResponseWriter, r *http.Request) {
+	if s.mediathek == nil {
+		http.Error(w, "MediathekViewWeb integration is disabled", http.StatusServiceUnavailable)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var filter store.MediathekSubscriptionFilter
+	if err := json.NewDecoder(r.Body).Decode(&filter); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	id, err := s.store.CreateMediathekSubscription(r.Context(), filter)
+	switch {
+	case errors.Is(err, store.ErrMediathekSubscriptionExists):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, store.ErrInvalidMediathekSubscription):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		w.WriteHeader(http.StatusCreated)
+		writeJSON(w, map[string]int64{"id": id})
+	}
+}
+
+func (s *Server) handleDeleteMediathekSubscription(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.Error(w, "invalid Mediathek subscription id", http.StatusBadRequest)
+		return
+	}
+	err = s.store.DeleteMediathekSubscription(r.Context(), id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		http.Error(w, "Mediathek subscription not found", http.StatusNotFound)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		writeJSON(w, map[string]string{"status": "deleted"})
+	}
+}
+
+func (s *Server) handleSyncMediathekSubscriptions(w http.ResponseWriter, r *http.Request) {
+	if s.mediathekSync == nil {
+		http.Error(w, "Mediathek subscription sync is disabled", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	if err := s.mediathekSync.SyncOnce(ctx); err != nil {
+		http.Error(w, fmt.Sprintf("sync Mediathek subscriptions: %v", err), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]string{"status": "synchronized"})
+}
+
+func (s *Server) handleClassifyMediathekItem(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		http.Error(w, "invalid Mediathek item id", http.StatusBadRequest)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var input struct {
+		ContentType   string `json:"content_type"`
+		SeriesTitle   string `json:"series_title"`
+		SeasonNumber  *int   `json:"season_number"`
+		EpisodeNumber *int   `json:"episode_number"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
+		return
+	}
+	err = s.store.SetMediathekMapping(
+		r.Context(), id, input.ContentType, input.SeriesTitle, input.SeasonNumber, input.EpisodeNumber,
+	)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		http.Error(w, "Mediathek item not found", http.StatusNotFound)
+	case errors.Is(err, store.ErrInvalidContentType), errors.Is(err, store.ErrInvalidMediathekMapping):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		writeJSON(w, map[string]string{"content_type": input.ContentType})
+	}
+}
+
+func (s *Server) handleQueueMediathekItem(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var input struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.ID < 1 {
+		http.Error(w, "invalid Mediathek item id", http.StatusBadRequest)
+		return
+	}
+	item, err := s.store.GetMediathekItem(r.Context(), input.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if item == nil {
+		http.Error(w, "Mediathek item not found", http.StatusNotFound)
+		return
+	}
+	if mediathek.IsAudioDescription(item.Title) {
+		http.Error(w, "Audiodeskription-Titel werden nicht zur Warteschlange hinzugefügt", http.StatusConflict)
+		return
+	}
+	var destPath string
+	switch item.ContentType {
+	case "movie":
+		if s.enqueueCfg.MoviesDir == "" || plex.Sanitize(item.Title) == "" {
+			http.Error(w, "valid movie metadata and movie library path are required", http.StatusConflict)
+			return
+		}
+		destPath = plex.MoviePath(s.enqueueCfg.MoviesDir, item.Title, 0)
+	case "series_episode":
+		if s.enqueueCfg.SeriesDir == "" || plex.Sanitize(item.SeriesTitle) == "" {
+			http.Error(w, "series title and series library path are required", http.StatusConflict)
+			return
+		}
+		parsed := mediathek.ParseEpisodeTitle(item.Topic, item.Title)
+		if parsed.Numbered {
+			destPath = plex.EpisodePartPath(
+				s.enqueueCfg.SeriesDir, item.SeriesTitle,
+				parsed.SeasonNumber, parsed.EpisodeNumber, parsed.PartNumber,
+			)
+		} else if item.EpisodeNumber > 0 {
+			destPath = plex.EpisodePartPath(
+				s.enqueueCfg.SeriesDir, item.SeriesTitle,
+				item.SeasonNumber, item.EpisodeNumber, parsed.PartNumber,
+			)
+		} else {
+			destPath, err = plex.MediathekUnnumberedEpisodePath(
+				s.enqueueCfg.SeriesDir, item.SeriesTitle, parsed.Title, item.Timestamp,
+			)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+	case "unknown":
+		http.Error(w, "content type must be classified before queueing", http.StatusConflict)
+		return
+	default:
+		http.Error(w, "unsupported Mediathek content type", http.StatusConflict)
+		return
+	}
+	jobID, err := s.store.EnqueueMediathekItem(r.Context(), item.ID, destPath)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrAlreadyQueued):
+			http.Error(w, "Mediathek item is already queued", http.StatusConflict)
+		case errors.Is(err, sql.ErrNoRows):
+			http.Error(w, "Mediathek item not found", http.StatusNotFound)
+		case errors.Is(err, store.ErrInvalidContentType), errors.Is(err, store.ErrInvalidMediathekMapping):
+			http.Error(w, err.Error(), http.StatusConflict)
+		default:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSON(w, map[string]any{"job_id": jobID, "dest_path": destPath, "status": "pending"})
 }
 
 func (s *Server) handleCategories(w http.ResponseWriter, r *http.Request) {
@@ -935,8 +1708,10 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		item := map[string]any{
 			"id":               job.ID,
+			"source":           job.Source,
 			"kind":             job.Kind,
 			"source_id":        job.SourceID,
+			"content_type":     job.ContentType,
 			"name":             name,
 			"status":           job.Status,
 			"dest_path":        job.DestPath,
@@ -954,20 +1729,39 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 			"season":           job.SeasonNumber,
 			"episode_number":   job.EpisodeNumber,
 		}
+		if job.Source == store.SourceMediathek {
+			mediathekItem, err := s.store.GetMediathekItem(ctx, int64(job.SourceID))
+			if err != nil {
+				http.Error(w, fmt.Sprintf("load Mediathek queue item: %v", err), http.StatusInternalServerError)
+				return
+			}
+			if mediathekItem != nil {
+				item["channel"] = mediathekItem.Channel
+				if job.Kind == "episode" {
+					item["series_id"] = "mediathek:" + mediathekItem.SeriesTitle
+					item["series_name"] = mediathekItem.SeriesTitle
+					item["season"] = mediathekItem.SeasonNumber
+					item["episode_number"] = mediathekItem.EpisodeNumber
+					item["episode_title"] = mediathekItem.Title
+				}
+			}
+		}
 		if job.Kind == "episode" {
-			if job.SeriesID != 0 {
+			if job.Source == store.SourceIPTV && job.SeriesID != 0 {
 				item["series_id"] = job.SeriesID
 				item["season"] = job.SeasonNumber
 				item["episode_number"] = job.EpisodeNumber
 			}
-			episode, err := s.store.GetEpisode(ctx, job.SourceID)
-			if err == nil && episode != nil {
-				item["series_id"] = episode.SeriesID
-				item["season"] = episode.SeasonNumber
-				item["episode_number"] = episode.EpisodeNum
-				item["episode_title"] = episode.Title
-				if show, err := s.store.GetSeries(ctx, episode.SeriesID); err == nil && show != nil {
-					item["series_name"] = show.Name
+			if job.Source == store.SourceIPTV {
+				episode, err := s.store.GetEpisode(ctx, job.SourceID)
+				if err == nil && episode != nil {
+					item["series_id"] = episode.SeriesID
+					item["season"] = episode.SeasonNumber
+					item["episode_number"] = episode.EpisodeNum
+					item["episode_title"] = episode.Title
+					if show, err := s.store.GetSeries(ctx, episode.SeriesID); err == nil && show != nil {
+						item["series_name"] = show.Name
+					}
 				}
 			}
 		}

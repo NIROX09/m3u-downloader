@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -13,11 +14,20 @@ import (
 // is already in pending or active status. The caller can show a friendly
 // "already queued" message instead of a raw SQL constraint error.
 var ErrAlreadyQueued = errors.New("already queued")
+var ErrInvalidJob = errors.New("invalid job")
+
+const (
+	SourceIPTV      = "iptv"
+	SourceMediathek = "mediathek"
+	SourceDisc      = "disc"
+)
 
 type JobRow struct {
 	ID             int64
+	Source         string
 	Kind           string
 	SourceID       int
+	ContentType    string
 	SeriesID       int
 	SeasonNumber   int
 	EpisodeNumber  int
@@ -36,10 +46,25 @@ type JobRow struct {
 }
 
 func (s *Store) EnqueueJob(ctx context.Context, kind string, sourceID int, destPath string) (int64, error) {
+	contentType, err := contentTypeForKind(kind)
+	if err != nil {
+		return 0, err
+	}
+	return s.EnqueueSourceJob(ctx, SourceIPTV, kind, sourceID, contentType, destPath)
+}
+
+func (s *Store) EnqueueSourceJob(ctx context.Context, source, kind string, sourceID int, contentType, destPath string) (int64, error) {
+	if !validJobSource(source) || sourceID <= 0 || strings.TrimSpace(destPath) == "" {
+		return 0, ErrInvalidJob
+	}
+	expectedType, err := contentTypeForKind(kind)
+	if err != nil || contentType != expectedType {
+		return 0, ErrInvalidJob
+	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO jobs(kind,source_id,status,dest_path,created_at)
-		VALUES(?,?,?,?,?)`,
-		kind, sourceID, "pending", destPath, time.Now().Unix())
+		INSERT INTO jobs(source,kind,source_id,content_type,status,dest_path,created_at)
+		VALUES(?,?,?,?,?,?,?)`,
+		source, kind, sourceID, contentType, "pending", destPath, time.Now().Unix())
 	if err != nil {
 		// modernc.org/sqlite reports unique-violation as a string match in
 		// the error text — there's no typed sentinel we can errors.Is on.
@@ -52,12 +77,19 @@ func (s *Store) EnqueueJob(ctx context.Context, kind string, sourceID int, destP
 }
 
 func (s *Store) EnqueueEpisodeJob(ctx context.Context, destPath string, episode EpisodeRow) (int64, error) {
+	return s.EnqueueSourceEpisodeJob(ctx, SourceIPTV, destPath, episode)
+}
+
+func (s *Store) EnqueueSourceEpisodeJob(ctx context.Context, source, destPath string, episode EpisodeRow) (int64, error) {
+	if !validJobSource(source) || episode.EpisodeID <= 0 || strings.TrimSpace(destPath) == "" {
+		return 0, ErrInvalidJob
+	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO jobs(
-			kind,source_id,status,dest_path,series_id,season_number,episode_number,created_at
+			source,kind,source_id,content_type,status,dest_path,series_id,season_number,episode_number,created_at
 		)
-		VALUES('episode',?,?,?,?,?,?,?)`,
-		episode.EpisodeID, "pending", destPath,
+		VALUES(?,'episode',?,'series_episode',?,?,?,?,?,?)`,
+		source, episode.EpisodeID, "pending", destPath,
 		episode.SeriesID, episode.SeasonNumber, episode.EpisodeNum,
 		time.Now().Unix())
 	if err != nil {
@@ -69,11 +101,34 @@ func (s *Store) EnqueueEpisodeJob(ctx context.Context, destPath string, episode 
 	return res.LastInsertId()
 }
 
+func validJobSource(source string) bool {
+	return source == SourceIPTV || source == SourceMediathek || source == SourceDisc
+}
+
+func contentTypeForKind(kind string) (string, error) {
+	switch kind {
+	case "vod":
+		return "movie", nil
+	case "episode":
+		return "series_episode", nil
+	default:
+		return "", ErrInvalidJob
+	}
+}
+
 // JobStatusBySource returns a map keyed by "kind:source_id" → status for every
 // job in the queue. Used by the search/browse views to show queued/done
 // badges next to titles.
 func (s *Store) JobStatusBySource(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT kind, source_id, status FROM jobs`)
+	return s.JobStatusByMediaSource(ctx, SourceIPTV)
+}
+
+func (s *Store) JobStatusByMediaSource(ctx context.Context, source string) (map[string]string, error) {
+	if !validJobSource(source) {
+		return nil, fmt.Errorf("unsupported job source %q", source)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT kind, source_id, status FROM jobs WHERE source=?`, source)
 	if err != nil {
 		return nil, err
 	}
@@ -120,35 +175,46 @@ func priority(status string) int {
 }
 
 func (s *Store) ClaimNext(ctx context.Context) (*JobRow, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
+	return s.claimNext(ctx, "")
+}
+
+func (s *Store) ClaimNextForSource(ctx context.Context, source string) (*JobRow, error) {
+	if !validJobSource(source) {
+		return nil, fmt.Errorf("unsupported job source %q", source)
 	}
-	defer tx.Rollback()
-	row := tx.QueryRowContext(ctx, `
-		SELECT id, kind, source_id, COALESCE(dest_path,''), attempts,
-		       COALESCE(series_id,0), COALESCE(season_number,0), COALESCE(episode_number,0),
-		       queue_position, COALESCE(phase,'queued'), phase_started_at
-		FROM jobs WHERE status='pending'
-		ORDER BY CASE WHEN queue_position > 0 THEN queue_position ELSE created_at END ASC,
-		         created_at ASC, id ASC LIMIT 1`)
+	return s.claimNext(ctx, source)
+}
+
+func (s *Store) claimNext(ctx context.Context, source string) (*JobRow, error) {
+	sourceFilter := ""
+	now := time.Now().Unix()
+	args := []any{now}
+	if source != "" {
+		sourceFilter = " AND source=?"
+		args = append(args, source)
+	}
 	var j JobRow
-	if err := row.Scan(
-		&j.ID, &j.Kind, &j.SourceID, &j.DestPath, &j.Attempts,
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE jobs SET status='active', started_at=?
+		WHERE id=(
+			SELECT id FROM jobs
+			WHERE status='pending'`+sourceFilter+`
+			ORDER BY CASE WHEN queue_position > 0 THEN queue_position ELSE created_at END ASC,
+			         created_at ASC, id ASC
+			LIMIT 1
+		) AND status='pending'
+		RETURNING id,source,kind,source_id,content_type,COALESCE(dest_path,''),attempts,
+		          COALESCE(series_id,0),COALESCE(season_number,0),COALESCE(episode_number,0),
+		          queue_position,COALESCE(phase,'queued'),phase_started_at`,
+		args...).Scan(
+		&j.ID, &j.Source, &j.Kind, &j.SourceID, &j.ContentType, &j.DestPath, &j.Attempts,
 		&j.SeriesID, &j.SeasonNumber, &j.EpisodeNumber,
 		&j.QueuePosition, &j.Phase, &j.PhaseStartedAt,
-	); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	now := time.Now().Unix()
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE jobs SET status='active', started_at=? WHERE id=?`, now, j.ID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	j.Status = "active"
@@ -213,11 +279,29 @@ func (s *Store) RequeueJobNoAttempt(ctx context.Context, id int64, lastErr strin
 // RequeueInterruptedJobs restores active jobs after a worker restart without
 // consuming retry attempts or discarding their saved download progress.
 func (s *Store) RequeueInterruptedJobs(ctx context.Context) (int, error) {
-	result, err := s.db.ExecContext(ctx, `
+	return s.requeueInterruptedJobs(ctx, "")
+}
+
+func (s *Store) RequeueInterruptedJobsForSource(ctx context.Context, source string) (int, error) {
+	if !validJobSource(source) {
+		return 0, fmt.Errorf("unsupported job source %q", source)
+	}
+	return s.requeueInterruptedJobs(ctx, source)
+}
+
+func (s *Store) requeueInterruptedJobs(ctx context.Context, source string) (int, error) {
+	query := `
 		UPDATE jobs
 		SET status='pending', started_at=NULL, last_error='interrupted by worker restart',
 		    phase_started_at=NULL
-		WHERE status='active'`)
+		WHERE status='active'`
+	args := []any{}
+	if source != "" {
+		query += ` AND source=?`
+		args = append(args, source)
+	}
+	result, err := s.db.ExecContext(ctx, `
+	`+query, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -304,7 +388,7 @@ func (s *Store) ListJobs(ctx context.Context, statuses ...string) ([]JobRow, err
 	if len(statuses) == 0 {
 		statuses = []string{"pending", "active", "completed", "failed", "cancelled"}
 	}
-	q := `SELECT id,kind,source_id,status,COALESCE(dest_path,''),
+	q := `SELECT id,source,kind,source_id,content_type,status,COALESCE(dest_path,''),
 	             progress_bytes,COALESCE(total_bytes,0),attempts,COALESCE(last_error,''),
 	             created_at,started_at,completed_at,
 	             COALESCE(series_id,0),COALESCE(season_number,0),COALESCE(episode_number,0),
@@ -331,7 +415,7 @@ func (s *Store) ListJobs(ctx context.Context, statuses ...string) ([]JobRow, err
 	var out []JobRow
 	for rows.Next() {
 		var j JobRow
-		if err := rows.Scan(&j.ID, &j.Kind, &j.SourceID, &j.Status, &j.DestPath,
+		if err := rows.Scan(&j.ID, &j.Source, &j.Kind, &j.SourceID, &j.ContentType, &j.Status, &j.DestPath,
 			&j.ProgressBytes, &j.TotalBytes, &j.Attempts, &j.LastError,
 			&j.CreatedAt, &j.StartedAt, &j.CompletedAt,
 			&j.SeriesID, &j.SeasonNumber, &j.EpisodeNumber,

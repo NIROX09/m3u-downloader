@@ -339,9 +339,97 @@
         }
 
         .media-meta {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
             font-size: 12px;
             color: var(--muted);
             margin-top: 5px;
+        }
+
+        .media-tag {
+            display: inline-flex;
+            align-items: center;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            padding: 3px 8px;
+            background: var(--surface-light);
+            color: var(--text);
+            font-size: 12px;
+            line-height: 1.2;
+            white-space: nowrap;
+        }
+
+        .mediathek-list {
+            display: grid;
+            gap: 10px;
+        }
+
+        .mediathek-result {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 14px 16px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 9px;
+        }
+
+        .mediathek-result-main {
+            min-width: 0;
+        }
+
+        .mediathek-series-open {
+            border: 0;
+            padding: 0;
+            background: transparent;
+            color: var(--text);
+            font-size: 15px;
+            font-weight: 700;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .mediathek-series-open:hover {
+            color: var(--accent);
+        }
+
+        .mediathek-result-meta {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 7px;
+            margin-top: 6px;
+        }
+
+        .mediathek-result-description {
+            margin: 6px 0 0;
+        }
+
+        .mediathek-season {
+            display: grid;
+            gap: 8px;
+            margin-top: 18px;
+        }
+
+        .mediathek-season-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .mediathek-episode-parts {
+            color: var(--muted);
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        .card .media-tag {
+            color: var(--text);
+            font-size: 12px;
         }
 
         .pagination {
@@ -1076,6 +1164,21 @@
             background: #151a24;
         }
 
+        .disc-job-card {
+            display: grid;
+            gap: 12px;
+            padding: 16px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface);
+        }
+
+        .disc-mapping-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 10px;
+        }
+
         .pause-rule-copy {
             flex: 1;
             min-width: 0;
@@ -1181,6 +1284,22 @@
         }
 
         @media (max-width: 650px) {
+            .mediathek-result {
+                align-items: stretch;
+                flex-direction: column;
+            }
+
+            .mediathek-result-meta > input,
+            .mediathek-result-meta > select {
+                flex: 1 1 110px;
+                min-width: 0;
+            }
+
+            .mediathek-season-header {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+
             .episode-item {
                 grid-template-columns: 1fr;
             }
@@ -1292,7 +1411,9 @@
     <button class="active" data-page="dashboard">Dashboard</button>
     <button data-page="movies">Filme</button>
     <button data-page="series">Serien</button>
+    <button data-page="mediathek">Mediatheken</button>
     <button data-page="queue">Warteschlange</button>
+    <button data-page="discs">Discs</button>
     <button data-page="pauses">Pausen & Zeitpläne</button>
 </nav>
 
@@ -1415,6 +1536,36 @@
         </div>
     </section>
 
+    <section class="page" id="page-mediathek">
+        <h2>Mediatheken</h2>
+        <p class="muted">Suche über MediathekViewWeb. Nicht eindeutig belegte Inhalte bleiben „Unbekannt“ und müssen vor dem Einreihen klassifiziert werden. Serienabonnements gleichen nur exakte Sender- und Themenkombinationen ab.</p>
+        <div class="catalog-toolbar">
+            <input type="search" id="mediathekSearch" placeholder="Titel oder Thema ..." autocomplete="off">
+            <input type="search" id="mediathekChannel" placeholder="Sender (optional)" autocomplete="off">
+            <button type="button" class="action" id="mediathekSearchButton">Suchen</button>
+        </div>
+        <div class="catalog-toolbar" id="mediathekViews" role="group" aria-label="Mediathek-Ansicht">
+            <button type="button" class="action" data-content-type="" aria-pressed="true">Alle Treffer</button>
+            <button type="button" class="action" data-content-type="movie" aria-pressed="false">Filme</button>
+            <button type="button" class="action" data-content-type="series_episode" aria-pressed="false">Serien</button>
+            <button type="button" class="action" data-content-type="unknown" aria-pressed="false">Unbekannt</button>
+        </div>
+        <div class="catalog-info">
+            <span class="muted" id="mediathekStatus" aria-live="polite">Suchbegriff eingeben oder nach Sender filtern.</span>
+        </div>
+        <div class="catalog-toolbar">
+            <button type="button" class="action" id="mediathekSyncButton">Abonnierte Serien jetzt synchronisieren</button>
+        </div>
+        <div class="pagination">
+            <button type="button" class="action" id="mediathekPrev" disabled>Zurück</button>
+            <span class="muted" id="mediathekPage">Seite 1</span>
+            <button type="button" class="action" id="mediathekNext" disabled>Weiter</button>
+        </div>
+        <div id="mediathekResults" class="mediathek-list"></div>
+        <h3>Serienabonnements</h3>
+        <div id="mediathekSubscriptions" class="media-grid" aria-live="polite"></div>
+    </section>
+
     <section class="page" id="page-queue">
         <h2>Download-Warteschlange</h2>
         <div class="queue-toolbar">
@@ -1425,6 +1576,43 @@
             <div class="empty">Aufträge werden geladen ...</div>
         </div>
         <div id="queueMessage" class="queue-message" aria-live="polite"></div>
+    </section>
+
+    <section class="page" id="page-discs">
+        <div class="catalog-info">
+            <div>
+                <h2 style="margin-bottom:6px">Discs</h2>
+                <div class="muted">Laufwerk, Lesemodus, lokale Nachbearbeitungsqueue und Browser-Benachrichtigungen bei geöffnetem Dashboard.</div>
+            </div>
+            <div class="catalog-toolbar">
+                <button type="button" class="action" id="discNotifications">Benachrichtigungen aktivieren</button>
+                <button type="button" class="action" id="discRefresh">Aktualisieren</button>
+            </div>
+        </div>
+        <div class="pause-state-card" id="discReaderState">
+            <div class="pause-state-title"><span class="pause-state-indicator"></span><span>Laufwerkstatus</span></div>
+            <div class="pause-state-detail" id="discReaderMessage">Status wird geladen ...</div>
+            <div class="muted" id="discDrives"></div>
+            <div class="muted" id="discStagingSpace">Staging-Speicher wird geladen ...</div>
+        </div>
+        <div class="pause-panel section">
+            <h3>Einlesemodus</h3>
+            <div class="muted">Der Modus wird gespeichert, aber die Reader-gesteuerte Ablaufsteuerung fehlt noch. Bereits gestagte, zugeordnete Titel remuxt der Worker verlustfrei nach MKV und überträgt sie; ein speichersparendes Transkodierungsprofil ist noch nicht eingerichtet.</div>
+            <div class="catalog-toolbar" style="margin-top:16px">
+                <select id="discMode" aria-label="Disc-Einlesemodus">
+                    <option value="batch">Batch – zuerst mehrere Discs einlesen</option>
+                    <option value="quick">Schnell verfügbar – jede Disc vollständig übertragen</option>
+                </select>
+                <button type="button" class="action" id="discModeSave">Modus speichern</button>
+            </div>
+            <div class="queue-message" id="discMessage" aria-live="polite"></div>
+        </div>
+        <div class="section">
+            <h3>Disc-Aufträge</h3>
+            <div class="pause-rules" id="discJobs">
+                <div class="empty">Disc-Aufträge werden geladen ...</div>
+            </div>
+        </div>
     </section>
 
     <section class="page" id="page-pauses">
@@ -1529,6 +1717,7 @@
 
 <script>
 const PAGE_SIZE = 50;
+const MEDIATHEK_PAGE_SIZE = 1000;
 
 const catalogState = {
     movies: {
@@ -1560,6 +1749,11 @@ let queueDragActive = false;
 let queueOrderSaving = false;
 const openQueueSeries = new Set();
 const openQueueSeasons = new Set();
+let mediathekItems = [];
+let mediathekFilter = "";
+let mediathekOffset = 0;
+let mediathekTotal = 0;
+let mediathekSearchGeneration = 0;
 
 const NSFW_STORAGE_KEY = "plex-media-manager-hide-nsfw";
 const hideNsfwByDefault = localStorage.getItem(NSFW_STORAGE_KEY);
@@ -1934,10 +2128,13 @@ async function loadQueue() {
                 seriesMap.set(seriesID, {
                     id: seriesID,
                     name: job.series_name || `Serie #${seriesID}`,
+                    source: job.source,
+                    channels: new Set(),
                     seasons: new Map()
                 });
             }
             const series = seriesMap.get(seriesID);
+            if (job.channel) series.channels.add(job.channel);
             const seasonNumber = job.season ?? 0;
             if (!series.seasons.has(seasonNumber)) {
                 series.seasons.set(seasonNumber, []);
@@ -2150,7 +2347,10 @@ function createQueueJobCard(job) {
     const status = document.createElement("span");
     status.className = `queue-status ${job.status}`;
     status.textContent = job.status;
-    header.append(name, status);
+    const source = document.createElement("span");
+    source.className = "media-tag";
+    source.textContent = mediaSourceName(job.source, job.channel);
+    header.append(name, source, status);
 
     const progress = document.createElement("div");
     progress.className = "queue-progress";
@@ -2167,7 +2367,11 @@ function createQueueJobCard(job) {
     const bytes = job.total_bytes
         ? `${formatBytes(job.progress_bytes)} / ${formatBytes(job.total_bytes)}`
         : formatBytes(job.progress_bytes);
-    meta.textContent = `${bytes} · Versuche: ${job.attempts || 0}`;
+    const contentType = job.content_type === "series_episode"
+        ? "Serie"
+        : job.content_type === "movie" ? "Film" : "Unbekannt";
+    meta.textContent =
+        `${contentType} · ${job.dest_path || "Zielpfad unbekannt"} · ${bytes} · Versuche: ${job.attempts || 0}`;
 
     if (handle) card.appendChild(handle);
     card.append(header, progress, meta);
@@ -2198,6 +2402,12 @@ function createQueueJobCard(job) {
     return card;
 }
 
+function mediaSourceName(source, channel) {
+    if (source === "mediathek") return channel || "Mediathek";
+    if (source === "iptv") return "IPTV";
+    return source || "Unbekannte Quelle";
+}
+
 function createSeriesQueueGroup(series) {
     const group = document.createElement("div");
     group.className = "queue-group";
@@ -2220,13 +2430,21 @@ function createSeriesQueueGroup(series) {
     const title = document.createElement("span");
     title.className = "queue-group-title";
     title.textContent = series.name;
+    const source = document.createElement("span");
+    source.className = "media-tag";
+    source.textContent = mediaSourceName(
+        series.source,
+        Array.from(series.channels).join(", ")
+    );
     const count = document.createElement("span");
     count.className = "muted";
     const seasonCount = series.seasons.size;
     const episodeCount = Array.from(series.seasons.values())
         .reduce((sum, jobs) => sum + jobs.length, 0);
-    count.textContent = `${seasonCount} Staffel${seasonCount === 1 ? "" : "en"} · ${episodeCount} Folgen`;
-    seriesToggle.append(title, count);
+    count.textContent = series.source === "mediathek"
+        ? `${episodeCount} Folgen`
+        : `${seasonCount} Staffel${seasonCount === 1 ? "" : "en"} · ${episodeCount} Folgen`;
+    seriesToggle.append(title, source, count);
 
     const seriesAggregate = document.createElement("div");
     seriesAggregate.className = "queue-aggregate";
@@ -2243,14 +2461,17 @@ function createSeriesQueueGroup(series) {
     seriesMeta.textContent = `Serie: ${seriesPercent.toFixed(1)} % · ${completedSeries}/${allSeriesJobs.length} Folgen`;
     seriesAggregate.append(seriesProgress, seriesMeta);
 
-    const removeSeries = document.createElement("button");
-    removeSeries.type = "button";
-    removeSeries.className = "action queue-remove";
-    removeSeries.textContent = "Ganze Serie entfernen";
-    removeSeries.addEventListener("click", async () => {
-        await removeSeriesQueue(series.id);
-    });
-    seriesHeader.append(seriesToggle, seriesAggregate, removeSeries);
+    seriesHeader.append(seriesToggle, seriesAggregate);
+    if (series.source !== "mediathek") {
+        const removeSeries = document.createElement("button");
+        removeSeries.type = "button";
+        removeSeries.className = "action queue-remove";
+        removeSeries.textContent = "Ganze Serie entfernen";
+        removeSeries.addEventListener("click", async () => {
+            await removeSeriesQueue(series.id);
+        });
+        seriesHeader.appendChild(removeSeries);
+    }
 
     const seasons = document.createElement("div");
     seasons.className = "queue-seasons";
@@ -2280,7 +2501,9 @@ function createSeriesQueueGroup(series) {
             seasonToggle.append(seasonArrow);
             const seasonTitle = document.createElement("span");
             seasonTitle.className = "queue-group-title";
-            seasonTitle.textContent = `Staffel ${seasonNumber}`;
+            seasonTitle.textContent = series.source === "mediathek" && seasonNumber === 0
+                ? "Ohne Staffelnummer"
+                : `Staffel ${seasonNumber}`;
             seasonToggle.append(seasonTitle);
 
             const seasonAggregate = document.createElement("div");
@@ -2295,17 +2518,22 @@ function createSeriesQueueGroup(series) {
             const seasonMeta = document.createElement("div");
             seasonMeta.className = "queue-aggregate-meta";
             const completedSeason = jobs.filter(job => job.status === "completed").length;
-            seasonMeta.textContent = `Staffel: ${seasonPercent.toFixed(1)} % · ${completedSeason}/${jobs.length} Folgen`;
+            seasonMeta.textContent = series.source === "mediathek" && seasonNumber === 0
+                ? `Folgen: ${seasonPercent.toFixed(1)} % · ${completedSeason}/${jobs.length} abgeschlossen`
+                : `Staffel: ${seasonPercent.toFixed(1)} % · ${completedSeason}/${jobs.length} Folgen`;
             seasonAggregate.append(seasonProgress, seasonMeta);
 
-            const removeSeason = document.createElement("button");
-            removeSeason.type = "button";
-            removeSeason.className = "action queue-remove";
-            removeSeason.textContent = "Ganze Staffel entfernen";
-            removeSeason.addEventListener("click", async () => {
-                await removeSeasonQueue(series.id, seasonNumber);
-            });
-            seasonHeader.append(seasonToggle, seasonAggregate, removeSeason);
+            seasonHeader.append(seasonToggle, seasonAggregate);
+            if (series.source !== "mediathek") {
+                const removeSeason = document.createElement("button");
+                removeSeason.type = "button";
+                removeSeason.className = "action queue-remove";
+                removeSeason.textContent = "Ganze Staffel entfernen";
+                removeSeason.addEventListener("click", async () => {
+                    await removeSeasonQueue(series.id, seasonNumber);
+                });
+                seasonHeader.appendChild(removeSeason);
+            }
 
             const episodes = document.createElement("div");
             episodes.className = "queue-episodes";
@@ -2346,7 +2574,9 @@ function createSeriesQueueGroup(series) {
                     progress.appendChild(progressBar);
                     const meta = document.createElement("div");
                     meta.className = "queue-episode-meta";
-                    meta.textContent = `${queueTimeMeta(job)} · ${queuePhaseLabel(job)}`;
+                    const source = mediaSourceName(job.source, job.channel);
+                    meta.textContent =
+                        `Serie · ${source} · ${job.dest_path || "Zielpfad unbekannt"} · ${queueTimeMeta(job)} · ${queuePhaseLabel(job)}`;
                     main.append(episodeTitle, progress, meta);
                     const actions = queueJobActions(job);
                     if (handle) row.appendChild(handle);
@@ -2583,6 +2813,841 @@ async function toggleSeriesQueue(seriesID, button, messageElement) {
     }
 }
 
+let previousDiscReady = null;
+let discReadyNow = false;
+
+function notifyDiscReady() {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    try {
+        new Notification("Disc-Laufwerk bereit", {
+            body: "Die nächste Disc kann eingelegt werden."
+        });
+    } catch (error) {
+        const message = document.getElementById("discMessage");
+        message.textContent = `Browser-Benachrichtigung fehlgeschlagen: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+function updateDiscReady(data) {
+    const ready = data.ready_for_next === true;
+    if (previousDiscReady === false && ready) notifyDiscReady();
+    previousDiscReady = ready;
+    discReadyNow = ready;
+}
+
+async function enableDiscNotifications() {
+    const message = document.getElementById("discMessage");
+    if (!("Notification" in window)) {
+        message.textContent = "Dieser Browser unterstützt keine Benachrichtigungen.";
+        message.className = "queue-message error";
+        return;
+    }
+    try {
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") {
+            message.textContent = "Browser-Benachrichtigungen wurden nicht freigegeben.";
+            message.className = "queue-message error";
+            return;
+        }
+        message.textContent = "Browser-Benachrichtigungen sind aktiviert.";
+        message.className = "queue-message success";
+        if (discReadyNow) notifyDiscReady();
+    } catch (error) {
+        message.textContent = `Benachrichtigungen konnten nicht aktiviert werden: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+async function loadDiscs(force = false) {
+    const state = document.getElementById("discReaderState");
+    const message = document.getElementById("discReaderMessage");
+    const drivesList = document.getElementById("discDrives");
+    const jobsList = document.getElementById("discJobs");
+    try {
+        const data = await api("/api/discs");
+        updateDiscReady(data);
+        document.getElementById("discMode").value = data.mode;
+        const stagingSpace = document.getElementById("discStagingSpace");
+        if (data.staging_space) {
+            stagingSpace.textContent = `Staging-Speicher: ${formatDiscStorageBytes(data.staging_space.free_bytes)} frei von ${formatDiscStorageBytes(data.staging_space.total_bytes)}.`;
+        } else if (data.staging_space_error) {
+            stagingSpace.textContent = `Staging-Speicher nicht verfügbar: ${data.staging_space_error}`;
+        } else {
+            stagingSpace.textContent = "Staging-Speicherpfad ist nicht konfiguriert.";
+        }
+        message.textContent = data.ready_for_next
+            ? "Laufwerk bereit; die nächste Disc kann eingelegt werden."
+            : data.message;
+        state.classList.toggle("paused", !data.reader_available);
+        drivesList.replaceChildren();
+        for (const drive of (Array.isArray(data.drives) ? data.drives : [])) {
+            const line = document.createElement("div");
+            const label = drive.volume_name ? ` · ${drive.volume_name}` : "";
+            line.textContent = `${drive.name || drive.id}${label} · ${drive.media_present ? "Medium eingelegt" : "Laufwerk leer"}`;
+            drivesList.appendChild(line);
+        }
+        const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        if (force || (jobsList.dataset.dirty !== "true" && !jobsList.contains(document.activeElement))) {
+            jobsList.replaceChildren();
+            jobsList.dataset.dirty = "false";
+            if (jobs.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "empty";
+                empty.textContent = "Noch keine lokal gestagten Disc-Aufträge.";
+                jobsList.appendChild(empty);
+                return;
+            }
+            for (const job of jobs) {
+                jobsList.appendChild(renderDiscJob(job));
+            }
+        }
+    } catch (error) {
+        message.textContent = `Disc-Status konnte nicht geladen werden: ${error.message}`;
+        state.classList.add("paused");
+    }
+}
+
+function formatDiscBytes(bytes) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDiscStorageBytes(bytes) {
+    const gibibytes = bytes / (1024 * 1024 * 1024);
+    return gibibytes >= 1
+        ? `${gibibytes.toFixed(1)} GB`
+        : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function createDiscField(labelText, name, type, value, options = [], idPrefix = "disc") {
+    const wrapper = document.createElement("div");
+    wrapper.className = "pause-field";
+    wrapper.dataset.field = name;
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    label.htmlFor = `${idPrefix}-${name}`;
+    const input = document.createElement(type === "select" ? "select" : "input");
+    input.id = `${idPrefix}-${name}`;
+    input.name = name;
+    if (type !== "select") input.type = type;
+    if (type === "number") {
+        input.min = "0";
+        input.step = "1";
+    }
+    if (type === "select") {
+        for (const option of options) {
+            const element = document.createElement("option");
+            element.value = option.value;
+            element.textContent = option.label;
+            input.appendChild(element);
+        }
+        if (value) input.value = value;
+    } else {
+        input.value = value ?? "";
+    }
+    wrapper.append(label, input);
+    return wrapper;
+}
+
+function renderDiscJob(job) {
+    const row = document.createElement("article");
+    row.className = "disc-job-card";
+    const title = document.createElement("strong");
+    title.textContent = job.title || "Titel muss zugeordnet werden";
+    const detail = document.createElement("div");
+    detail.className = "muted";
+    detail.textContent = `${job.media_type} · ${job.item_type} · ${job.phase} · ${job.status}`;
+    row.append(title, detail);
+    if (job.status === "active" && job.total_bytes > 0) {
+        const progress = document.createElement("div");
+        progress.className = "queue-progress";
+        const bar = document.createElement("div");
+        bar.className = "queue-progress-bar";
+        bar.style.width = `${Math.min(100, Math.round(job.progress_bytes / job.total_bytes * 100))}%`;
+        progress.appendChild(bar);
+        const progressLabel = document.createElement("div");
+        progressLabel.className = "muted";
+        progressLabel.textContent = `${formatDiscBytes(job.progress_bytes)} von ${formatDiscBytes(job.total_bytes)}`;
+        row.append(progress, progressLabel);
+    }
+    if (job.last_error) {
+        const error = document.createElement("div");
+        error.className = "queue-message error";
+        error.textContent = job.last_error;
+        row.appendChild(error);
+    }
+
+    if (job.status === "pending" && job.phase === "staged") {
+        const form = document.createElement("form");
+        form.className = "disc-mapping-grid";
+        const field = (...args) => createDiscField(...args, `disc-job-${job.id}`);
+        form.append(
+            field("Inhaltstyp", "item_type", "select", job.item_type, [
+                {value: "", label: "Typ auswählen"},
+                {value: "movie", label: "Film"},
+                {value: "episode", label: "Serienepisode"},
+                {value: "extra", label: "Extra"},
+            ]),
+            field("Titel / Extra-Name", "title", "text", job.title),
+            field("Jahr", "year", "number", job.year || ""),
+            field("Übergeordneter Film", "parent_title", "text", job.parent_title),
+            field("Serientitel", "series_title", "text", job.series_title),
+            field("Staffelnummer", "season_number", "number", job.season_number),
+            field("Episodennummer (optional für Extra)", "episode_number", "number", job.episode_number),
+            field("Extra-Ziel", "extra_scope", "select", job.extra_scope || "movie", [
+                {value: "movie", label: "Film"},
+                {value: "series", label: "Serie"},
+            ]),
+            field("Extra-Kategorie", "extra_category", "select", job.extra_category || "featurette", [
+                {value: "behindthescenes", label: "Behind the Scenes"},
+                {value: "deleted", label: "Deleted Scenes"},
+                {value: "featurette", label: "Featurette"},
+                {value: "interview", label: "Interview"},
+                {value: "scene", label: "Scene"},
+                {value: "short", label: "Short"},
+                {value: "trailer", label: "Trailer"},
+                {value: "other", label: "Other"},
+            ])
+        );
+        const updateVisibility = () => {
+            const type = form.elements.item_type.value;
+            const scope = form.elements.extra_scope.value;
+            form.querySelector('[data-field="year"]').hidden = type !== "movie" && !(type === "extra" && scope === "movie");
+            form.querySelector('[data-field="parent_title"]').hidden = type !== "extra" || scope !== "movie";
+            form.querySelector('[data-field="series_title"]').hidden = type !== "episode" && !(type === "extra" && scope === "series");
+            form.querySelector('[data-field="season_number"]').hidden = type !== "episode" && !(type === "extra" && scope === "series");
+            form.querySelector('[data-field="episode_number"]').hidden = type !== "episode" && !(type === "extra" && scope === "series");
+            form.querySelector('[data-field="extra_scope"]').hidden = type !== "extra";
+            form.querySelector('[data-field="extra_category"]').hidden = type !== "extra";
+        };
+        form.elements.item_type.addEventListener("change", updateVisibility);
+        form.elements.extra_scope.addEventListener("change", updateVisibility);
+        form.addEventListener("input", () => {
+            document.getElementById("discJobs").dataset.dirty = "true";
+        });
+        form.addEventListener("change", () => {
+            document.getElementById("discJobs").dataset.dirty = "true";
+        });
+        updateVisibility();
+
+        const save = document.createElement("button");
+        save.type = "submit";
+        save.className = "action";
+        save.textContent = "Zuordnung speichern";
+        form.appendChild(save);
+        form.addEventListener("submit", async event => {
+            event.preventDefault();
+            const value = name => form.elements[name].value;
+            const itemType = value("item_type");
+            const extraScope = value("extra_scope");
+            const usesSeries = itemType === "episode" || (itemType === "extra" && extraScope === "series");
+            const usesMovie = itemType === "movie" || (itemType === "extra" && extraScope === "movie");
+            const payload = {
+                item_type: itemType,
+                title: value("title").trim(),
+                year: usesMovie ? Number(value("year") || 0) : 0,
+                parent_title: itemType === "extra" && extraScope === "movie" ? value("parent_title").trim() : "",
+                series_title: usesSeries ? value("series_title").trim() : "",
+                season_number: usesSeries ? Number(value("season_number") || 0) : 0,
+                episode_number: usesSeries ? Number(value("episode_number") || 0) : 0,
+                extra_scope: itemType === "extra" ? extraScope : "",
+                extra_category: itemType === "extra" ? value("extra_category") : "",
+            };
+            await runDiscJobAction(job.id, "mapping", payload);
+        });
+        row.appendChild(form);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "queue-job-actions";
+    if (job.status === "pending" || job.status === "active") {
+        actions.appendChild(createDiscActionButton(job.id, "cancel", "Abbrechen"));
+    } else if (job.status === "failed" || job.status === "cancelled") {
+        actions.appendChild(createDiscActionButton(job.id, "retry", "Erneut versuchen"));
+    }
+    if (actions.childElementCount > 0) row.appendChild(actions);
+    return row;
+}
+
+function createDiscActionButton(jobID, action, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "action";
+    button.textContent = label;
+    button.addEventListener("click", () => runDiscJobAction(jobID, action));
+    return button;
+}
+
+async function runDiscJobAction(jobID, action, payload) {
+    const message = document.getElementById("discMessage");
+    try {
+        const response = await fetch(`/api/discs/jobs/${jobID}/${action}`, {
+            method: action === "mapping" ? "PATCH" : "POST",
+            headers: payload ? {"Content-Type": "application/json"} : {},
+            body: payload ? JSON.stringify(payload) : undefined,
+        });
+        if (!response.ok) {
+            throw new Error((await response.text()) || `HTTP ${response.status}`);
+        }
+        message.textContent = action === "mapping" ? "Zuordnung gespeichert." :
+            action === "cancel" ? "Disc-Auftrag abgebrochen." : "Disc-Auftrag erneut eingereiht.";
+        message.className = "queue-message success";
+        await loadDiscs(true);
+    } catch (error) {
+        message.textContent = `Disc-Auftrag konnte nicht aktualisiert werden: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+async function saveDiscMode() {
+    const message = document.getElementById("discMessage");
+    const mode = document.getElementById("discMode").value;
+    try {
+        const response = await fetch("/api/discs/mode", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({mode})
+        });
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        message.textContent = "Disc-Modus gespeichert.";
+        message.className = "queue-message success";
+        await loadDiscs();
+    } catch (error) {
+        message.textContent = `Disc-Modus konnte nicht gespeichert werden: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+function mediathekTextElement(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = text;
+    return element;
+}
+
+function renderMediathekItems() {
+    const results = document.getElementById("mediathekResults");
+    results.innerHTML = "";
+    const items = mediathekItems.filter(item => !isMediathekAudioDescription(item.title));
+    const movies = items.filter(item => item.content_type === "movie");
+    const groups = new Map();
+    const ungrouped = [];
+    for (const item of items) {
+        if (item.content_type === "movie") continue;
+        const topic = String(item.topic || "").trim();
+        if (!topic) {
+            ungrouped.push(item);
+            continue;
+        }
+        const key = `${String(item.channel || "").toLocaleLowerCase()}\u0000${topic.toLocaleLowerCase()}`;
+        if (!groups.has(key)) groups.set(key, {topic, channel: item.channel || "", items: []});
+        groups.get(key).items.push(item);
+    }
+
+    let entries;
+    if (mediathekFilter === "movie") {
+        entries = movies.map(item => ({kind: "item", item}));
+    } else if (mediathekFilter === "series_episode") {
+        entries = Array.from(groups.values())
+            .filter(group => group.items.some(item => item.content_type === "series_episode"))
+            .map(group => ({kind: "series", group}));
+        entries.push(...ungrouped
+            .filter(item => item.content_type === "series_episode")
+            .map(item => ({kind: "item", item})));
+    } else if (mediathekFilter === "unknown") {
+        entries = Array.from(groups.values())
+            .filter(group => group.items.every(item => item.content_type === "unknown"))
+            .map(group => ({kind: "series", group}));
+        entries.push(...ungrouped
+            .filter(item => item.content_type === "unknown")
+            .map(item => ({kind: "item", item})));
+    } else {
+        entries = Array.from(groups.values()).map(group => ({kind: "series", group}));
+        entries.push(...movies.map(item => ({kind: "item", item})));
+        entries.push(...ungrouped.map(item => ({kind: "item", item})));
+    }
+
+    if (!entries.length) {
+        results.appendChild(mediathekTextElement("div", "empty", "Keine passenden Einträge."));
+        return;
+    }
+
+    for (const entry of entries) {
+        results.appendChild(entry.kind === "series"
+            ? renderMediathekSeriesRow(entry.group)
+            : renderMediathekItemRow(entry.item));
+    }
+}
+
+function isMediathekAudioDescription(title) {
+    return String(title || "").toLocaleLowerCase().includes("(audiodeskription)");
+}
+
+function renderMediathekSeriesRow(group) {
+    const row = document.createElement("article");
+    row.className = "mediathek-result";
+    const main = document.createElement("div");
+    main.className = "mediathek-result-main";
+    const open = mediathekTextElement("button", "mediathek-series-open", group.topic);
+    open.type = "button";
+    open.addEventListener("click", () => openMediathekSeriesDetails(group.topic, group.channel));
+    const metadata = document.createElement("div");
+    metadata.className = "mediathek-result-meta";
+    metadata.append(
+        mediathekTextElement("span", "media-tag", "Serie"),
+        mediathekTextElement("span", "media-tag", group.channel || "Mediathek"),
+        mediathekTextElement("span", "muted", `${group.items.length} Treffer`)
+    );
+    main.append(open, metadata);
+    row.appendChild(main);
+    return row;
+}
+
+function renderMediathekItemRow(item) {
+    const row = document.createElement("article");
+    row.className = "mediathek-result";
+    const main = document.createElement("div");
+    main.className = "mediathek-result-main";
+    main.appendChild(mediathekTextElement("strong", "", item.title || "Titel unbekannt"));
+    const metadata = document.createElement("div");
+    metadata.className = "mediathek-result-meta";
+    metadata.append(
+        mediathekTextElement(
+            "span",
+            "media-tag",
+            item.content_type === "movie" ? "Film" :
+                item.content_type === "series_episode" ? "Serie" : "Unbekannt"
+        ),
+        mediathekTextElement("span", "media-tag", item.channel || "Mediathek")
+    );
+    if (Number(item.timestamp) > 0) {
+        metadata.appendChild(mediathekTextElement(
+            "span", "muted", new Date(Number(item.timestamp) * 1000).toLocaleDateString("de-DE")
+        ));
+    }
+    main.appendChild(metadata);
+    if (item.description) {
+        main.appendChild(mediathekTextElement("p", "muted mediathek-result-description", item.description));
+    }
+    row.appendChild(main);
+
+    const controls = document.createElement("div");
+    controls.className = "mediathek-result-meta";
+    const type = document.createElement("select");
+    type.setAttribute("aria-label", `Inhaltstyp für ${item.title}`);
+    for (const [value, label] of [
+        ["unknown", "Unbekannt"],
+        ["movie", "Film"],
+        ["series_episode", "Serienepisode"]
+    ]) {
+        type.appendChild(new Option(label, value));
+    }
+    type.value = item.content_type || "unknown";
+    const seriesTitle = document.createElement("input");
+    seriesTitle.type = "text";
+    seriesTitle.placeholder = "Serienname";
+    seriesTitle.setAttribute("aria-label", "Serienname");
+    seriesTitle.value = item.series_title || item.topic || "";
+    const season = document.createElement("input");
+    season.type = "number";
+    season.min = "0";
+    season.placeholder = "Staffel";
+    season.setAttribute("aria-label", "Staffelnummer");
+    season.value = item.season_number > 0 ? String(item.season_number) : "";
+    const episode = document.createElement("input");
+    episode.type = "number";
+    episode.min = "1";
+    episode.placeholder = "Folge";
+    episode.setAttribute("aria-label", "Episodennummer");
+    episode.value = item.episode_number > 0 ? String(item.episode_number) : "";
+    const save = mediathekTextElement("button", "action", "Zuordnung speichern");
+    save.type = "button";
+    controls.append(type, seriesTitle, season, episode, save);
+    row.appendChild(controls);
+
+    const updateFields = () => {
+        const isEpisode = type.value === "series_episode";
+        seriesTitle.hidden = season.hidden = episode.hidden = !isEpisode;
+    };
+    type.addEventListener("change", updateFields);
+    updateFields();
+    save.addEventListener("click", async () => {
+        const payload = {content_type: type.value};
+        if (type.value === "series_episode") {
+            payload.series_title = seriesTitle.value.trim();
+            if (season.value !== "" || episode.value !== "") {
+                if (season.value === "" || episode.value === "") {
+                    document.getElementById("mediathekStatus").textContent =
+                        "Staffel- und Episodennummer müssen gemeinsam angegeben werden.";
+                    return;
+                }
+                payload.season_number = Number(season.value);
+                payload.episode_number = Number(episode.value);
+            }
+        }
+        save.disabled = true;
+        try {
+            const response = await fetch(
+                `/api/mediathek/items/${encodeURIComponent(item.id)}/classification`,
+                {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify(payload)
+                }
+            );
+            if (!response.ok) throw new Error(await response.text());
+            Object.assign(item, {
+                content_type: type.value,
+                series_title: payload.series_title || "",
+                season_number: payload.season_number || 0,
+                episode_number: payload.episode_number || 0
+            });
+            renderMediathekItems();
+        } catch (error) {
+            save.disabled = false;
+            document.getElementById("mediathekStatus").textContent =
+                `Zuordnung konnte nicht gespeichert werden: ${error.message}`;
+        }
+    });
+
+    if (item.content_type === "movie" || item.content_type === "series_episode") {
+        const queue = mediathekTextElement(
+            "button",
+            "action",
+            item.content_type === "movie" ? "In Warteschlange" : "Folge herunterladen"
+        );
+        queue.type = "button";
+        queue.disabled = ["pending", "active", "completed"].includes(item.job_status);
+        if (item.job_status === "pending" || item.job_status === "active") {
+            queue.textContent = "Bereits eingereiht";
+        } else if (item.job_status === "completed") {
+            queue.textContent = "Abgeschlossen";
+        }
+        queue.addEventListener("click", async () => {
+            queue.disabled = true;
+            try {
+                const response = await fetch("/api/mediathek/queue", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({id: item.id})
+                });
+                if (!response.ok) throw new Error(await response.text());
+                queue.textContent = "Eingereiht";
+                document.getElementById("mediathekStatus").textContent =
+                    `„${item.title}“ wurde in die Warteschlange aufgenommen.`;
+            } catch (error) {
+                queue.disabled = false;
+                document.getElementById("mediathekStatus").textContent =
+                    `Download konnte nicht eingereiht werden: ${error.message}`;
+            }
+        });
+        row.appendChild(queue);
+    }
+    return row;
+}
+
+async function openMediathekSeriesDetails(topic, channel) {
+    const requestID = openDetailOverlay();
+    try {
+        const params = new URLSearchParams({topic, channel});
+        const series = await api(`/api/mediathek/series?${params.toString()}`);
+        if (requestID !== currentDetailRequest) return;
+        renderMediathekSeriesDetails(series);
+    } catch (error) {
+        if (requestID === currentDetailRequest) showDetailError(error);
+    }
+}
+
+function renderMediathekSeriesDetails(series) {
+    const content = document.getElementById("detailContent");
+    content.innerHTML = "";
+    const seasons = Array.isArray(series.seasons) ? series.seasons : [];
+    const episodeCount = seasons.reduce((total, season) => total + season.episodes.length, 0);
+
+    const hero = document.createElement("div");
+    hero.className = "detail-hero";
+    const info = document.createElement("div");
+    info.className = "detail-heading";
+    info.append(
+        mediathekTextElement("h2", "", series.topic || "Unbekannte Sendung"),
+        mediathekTextElement(
+            "div",
+            "detail-meta",
+            `Serie · ${series.channel || "Mediathek"} · ${seasons.length} Staffeln · ${episodeCount} Folgen`
+        ),
+        mediathekTextElement(
+            "div",
+            "detail-description",
+            series.description || "Keine Beschreibung von der Themenübersicht verfügbar."
+        )
+    );
+    if (series.overview_url) {
+        const link = document.createElement("a");
+        link.href = series.overview_url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "Themenübersicht öffnen";
+        info.appendChild(link);
+    }
+    if (series.overview_error) {
+        info.appendChild(mediathekTextElement(
+            "p", "muted", `Themenübersicht konnte nicht geladen werden: ${series.overview_error}`
+        ));
+    }
+    hero.append(createDetailPoster(series.thumbnail_url, series.topic), info);
+    content.appendChild(hero);
+
+    const seriesActions = document.createElement("div");
+    seriesActions.className = "episode-actions";
+    const queueSeries = mediathekTextElement("button", "queue-button", "Ganze Serie herunterladen");
+    queueSeries.type = "button";
+    const subscribe = mediathekTextElement("button", "action", "Sendung abonnieren");
+    subscribe.type = "button";
+    const seriesMessage = mediathekTextElement("div", "queue-message", "");
+    seriesMessage.setAttribute("aria-live", "polite");
+    seriesActions.append(queueSeries, subscribe, seriesMessage);
+    content.appendChild(seriesActions);
+    queueSeries.addEventListener("click", () =>
+        queueMediathekScope(series, "series", null, [], queueSeries, seriesMessage));
+    subscribe.addEventListener("click", () =>
+        subscribeMediathekSeries(series, subscribe, seriesMessage));
+
+    if (seasons.length === 0) {
+        content.appendChild(mediathekTextElement("div", "empty", "Für dieses Thema wurden keine Folgen gefunden."));
+        return;
+    }
+    for (const season of seasons) {
+        const section = document.createElement("section");
+        section.className = "mediathek-season";
+        const header = document.createElement("div");
+        header.className = "mediathek-season-header";
+        header.appendChild(mediathekTextElement(
+            "h3", "", season.season_number > 0 ? `Staffel ${season.season_number}` : "Ohne Staffelzuordnung"
+        ));
+        const queueSeason = mediathekTextElement("button", "action", "Ganze Staffel herunterladen");
+        queueSeason.type = "button";
+        const seasonMessage = mediathekTextElement("div", "queue-message", "");
+        queueSeason.addEventListener("click", () =>
+            queueMediathekScope(series, "season", season.season_number, [], queueSeason, seasonMessage));
+        header.appendChild(queueSeason);
+        section.append(header, seasonMessage);
+
+        for (const episode of season.episodes) {
+            const row = document.createElement("article");
+            row.className = "episode-item";
+            const main = document.createElement("div");
+            main.className = "episode-main";
+            const episodeLabel = episode.episode_number > 0
+                ? `${episode.episode_number}. ${episode.title}`
+                : episode.title;
+            main.appendChild(mediathekTextElement("div", "episode-title", episodeLabel));
+            if (episode.description) {
+                main.appendChild(mediathekTextElement("div", "episode-description", episode.description));
+            }
+            const partNumbers = episode.parts.map(part => Number(part.part_number)).filter(number => number > 0);
+            if (partNumbers.length) {
+                main.appendChild(mediathekTextElement(
+                    "div", "mediathek-episode-parts", `Zusammengehörige Teile: ${partNumbers.join(", ")}`
+                ));
+            }
+            const actions = document.createElement("div");
+            actions.className = "episode-actions";
+            const queueEpisode = mediathekTextElement(
+                "button", "queue-button", `Folge${partNumbers.length > 1 ? " mit Teilen" : ""} herunterladen`
+            );
+            queueEpisode.type = "button";
+            const episodeMessage = mediathekTextElement("div", "queue-message", "");
+            const ids = episode.parts.map(part => Number(part.id));
+            queueEpisode.addEventListener("click", () =>
+                queueMediathekScope(series, "episode", null, ids, queueEpisode, episodeMessage));
+            actions.append(queueEpisode, episodeMessage);
+            row.append(main, actions);
+            section.appendChild(row);
+        }
+        content.appendChild(section);
+    }
+}
+
+async function queueMediathekScope(series, scope, seasonNumber, itemIDs, button, message) {
+    button.disabled = true;
+    const payload = {topic: series.topic, channel: series.channel, scope};
+    if (scope === "season") payload.season_number = seasonNumber;
+    if (scope === "episode") payload.item_ids = itemIDs;
+    try {
+        const response = await fetch("/api/mediathek/series/queue", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload)
+        });
+        const responseText = await response.text();
+        if (!response.ok) throw new Error(responseText || `HTTP ${response.status}`);
+        const data = JSON.parse(responseText);
+        const queued = Number(data.queued_count || 0);
+        const already = Number(data.already_queued_count || 0);
+        message.textContent = queued
+            ? `${queued} Auftrag/Aufträge eingereiht${already ? `; ${already} bereits vorhanden` : ""}.`
+            : already ? "Alle ausgewählten Folgen sind bereits eingereiht oder abgeschlossen."
+                : "Keine passenden Folgen zum Einreihen gefunden.";
+        message.className = queued ? "queue-message success" : "queue-message";
+        button.textContent = queued ? `Eingereiht (${queued})` : "Bereits eingereiht";
+    } catch (error) {
+        message.textContent = `Download konnte nicht eingereiht werden: ${error.message}`;
+        message.className = "queue-message error";
+        button.disabled = false;
+    }
+}
+
+async function subscribeMediathekSeries(series, button, message) {
+    button.disabled = true;
+    try {
+        const response = await fetch("/api/mediathek/subscriptions", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                series_title: series.topic,
+                channel: series.channel,
+                topic: series.topic
+            })
+        });
+        if (response.status === 409) throw new Error("Diese Sendung ist bereits abonniert.");
+        if (!response.ok) throw new Error(await response.text());
+        message.textContent = `„${series.topic}“ wurde abonniert.`;
+        message.className = "queue-message success";
+        await loadMediathekSubscriptions();
+    } catch (error) {
+        message.textContent = `Abonnement konnte nicht angelegt werden: ${error.message}`;
+        message.className = "queue-message error";
+        button.disabled = false;
+    }
+}
+
+function updateMediathekPagination() {
+    const page = Math.floor(mediathekOffset / MEDIATHEK_PAGE_SIZE) + 1;
+    const totalPages = Math.max(1, Math.ceil(mediathekTotal / MEDIATHEK_PAGE_SIZE));
+    document.getElementById("mediathekPage").textContent = `Seite ${page} von ${totalPages}`;
+    document.getElementById("mediathekPrev").disabled = mediathekOffset <= 0;
+    document.getElementById("mediathekNext").disabled =
+        mediathekOffset + MEDIATHEK_PAGE_SIZE >= mediathekTotal;
+}
+
+async function searchMediathek(offset) {
+    const term = document.getElementById("mediathekSearch").value.trim();
+    const channel = document.getElementById("mediathekChannel").value.trim();
+    const status = document.getElementById("mediathekStatus");
+    const requestVersion = ++mediathekSearchGeneration;
+    if (!term && !channel) {
+        status.textContent = "Bitte einen Suchbegriff oder Sender eingeben.";
+        return;
+    }
+    const params = new URLSearchParams({
+        q: term,
+        channel,
+        size: String(MEDIATHEK_PAGE_SIZE),
+        offset: String(offset)
+    });
+    status.textContent = "MediathekViewWeb wird abgefragt ...";
+    document.getElementById("mediathekResults").innerHTML =
+        '<div class="empty">Suche läuft ...</div>';
+    try {
+        const response = await fetch(`/api/mediathek/search?${params.toString()}`);
+        if (!response.ok) {
+            throw new Error(await response.text());
+        }
+        const data = await response.json();
+        if (requestVersion !== mediathekSearchGeneration) return;
+        mediathekItems = Array.isArray(data.items) ? data.items : [];
+        mediathekOffset = offset;
+        const reportedTotal = Number(data.query_info && data.query_info.totalResults);
+        mediathekTotal = Number.isFinite(reportedTotal) ? reportedTotal : mediathekItems.length;
+        status.textContent =
+            `${mediathekItems.length.toLocaleString("de-DE")} Treffer geladen; ${mediathekTotal.toLocaleString("de-DE")} insgesamt.`;
+        renderMediathekItems();
+        updateMediathekPagination();
+    } catch (error) {
+        if (requestVersion !== mediathekSearchGeneration) return;
+        mediathekItems = [];
+        mediathekTotal = 0;
+        status.textContent = `MediathekViewWeb-Suche fehlgeschlagen: ${error.message}`;
+        document.getElementById("mediathekResults").innerHTML = "";
+        updateMediathekPagination();
+    }
+}
+
+async function loadMediathekSubscriptions() {
+    const list = document.getElementById("mediathekSubscriptions");
+    try {
+        const response = await fetch("/api/mediathek/subscriptions", {cache: "no-store"});
+        if (!response.ok) throw new Error(await response.text());
+        const data = await response.json();
+        const subscriptions = Array.isArray(data.subscriptions) ? data.subscriptions : [];
+        list.innerHTML = "";
+        if (!subscriptions.length) {
+            list.appendChild(mediathekTextElement("div", "empty", "Keine Serienabonnements."));
+            return;
+        }
+        subscriptions.forEach(subscription => {
+            const card = document.createElement("article");
+            card.className = "card";
+            card.appendChild(mediathekTextElement("h3", "", subscription.title));
+            const lastSync = Number(subscription.last_synced_at) > 0
+                ? new Date(Number(subscription.last_synced_at) * 1000).toLocaleString("de-DE")
+                : "Noch nicht synchronisiert";
+            card.appendChild(mediathekTextElement(
+                "p",
+                "muted",
+                `${subscription.channel} · ${subscription.topic} · ${lastSync}`
+            ));
+            const remove = mediathekTextElement("button", "action", "Abbestellen");
+            remove.type = "button";
+            remove.addEventListener("click", async () => {
+                remove.disabled = true;
+                try {
+                    const removeResponse = await fetch(
+                        `/api/mediathek/subscriptions/${encodeURIComponent(subscription.id)}`,
+                        {method: "DELETE"}
+                    );
+                    if (!removeResponse.ok) throw new Error(await removeResponse.text());
+                    await loadMediathekSubscriptions();
+                } catch (error) {
+                    document.getElementById("mediathekStatus").textContent =
+                        `Abonnement konnte nicht entfernt werden: ${error.message}`;
+                    remove.disabled = false;
+                }
+            });
+            card.appendChild(remove);
+            list.appendChild(card);
+        });
+    } catch (error) {
+        list.innerHTML = "";
+        list.appendChild(mediathekTextElement(
+            "div", "queue-message error", `Abonnements konnten nicht geladen werden: ${error.message}`
+        ));
+    }
+}
+
+async function syncMediathekSubscriptions() {
+    const button = document.getElementById("mediathekSyncButton");
+    const status = document.getElementById("mediathekStatus");
+    button.disabled = true;
+    status.textContent = "Abonnierte Serien werden synchronisiert ...";
+    try {
+        const response = await fetch("/api/mediathek/sync", {method: "POST"});
+        if (!response.ok) throw new Error(await response.text());
+        status.textContent = "Serienabonnements wurden synchronisiert.";
+        await loadMediathekSubscriptions();
+        if (document.getElementById("mediathekSearch").value.trim() ||
+            document.getElementById("mediathekChannel").value.trim()) {
+            await searchMediathek(mediathekOffset);
+        }
+    } catch (error) {
+        status.textContent = `Synchronisierung fehlgeschlagen: ${error.message}`;
+    } finally {
+        button.disabled = false;
+    }
+}
+
 // Navigation
 document.querySelectorAll("nav button").forEach(button => {
     button.addEventListener("click", () => {
@@ -2600,7 +3665,12 @@ document.querySelectorAll("nav button").forEach(button => {
 
         if (page === "movies") loadCatalog("movies");
         if (page === "series") loadCatalog("series");
+        if (page === "mediathek") {
+            document.getElementById("mediathekSearch").focus();
+            loadMediathekSubscriptions();
+        }
         if (page === "queue") loadQueue();
+        if (page === "discs") loadDiscs();
         if (page === "pauses") loadPauses();
     });
 });
@@ -2970,7 +4040,18 @@ function renderMedia(items, view) {
 
         const meta = document.createElement("div");
         meta.className = "media-meta";
-        meta.textContent = year || (view === "movies" ? "Film" : "Serie");
+        if (year) {
+            const yearLabel = document.createElement("span");
+            yearLabel.textContent = year;
+            meta.appendChild(yearLabel);
+        }
+        const typeLabel = document.createElement("span");
+        typeLabel.className = "media-tag";
+        typeLabel.textContent = view === "movies" ? "Film" : "Serie";
+        const sourceLabel = document.createElement("span");
+        sourceLabel.className = "media-tag";
+        sourceLabel.textContent = "IPTV";
+        meta.append(typeLabel, sourceLabel);
 
         card.appendChild(poster);
         card.appendChild(name);
@@ -3589,6 +4670,34 @@ updateNsfwButton(document.getElementById("movieNsfw"));
 updateNsfwButton(document.getElementById("seriesNsfw"));
 
 document.getElementById("queueRefresh").addEventListener("click", loadQueue);
+document.getElementById("mediathekSearchButton").addEventListener("click", () => searchMediathek(0));
+document.getElementById("mediathekSearch").addEventListener("keydown", event => {
+    if (event.key === "Enter") searchMediathek(0);
+});
+document.getElementById("mediathekChannel").addEventListener("keydown", event => {
+    if (event.key === "Enter") searchMediathek(0);
+});
+document.querySelectorAll("#mediathekViews [data-content-type]").forEach(button => {
+    button.addEventListener("click", () => {
+        mediathekFilter = button.dataset.contentType;
+        document.querySelectorAll("#mediathekViews [data-content-type]").forEach(item => {
+            item.setAttribute("aria-pressed", item === button ? "true" : "false");
+        });
+        renderMediathekItems();
+    });
+});
+document.getElementById("mediathekPrev").addEventListener("click", () => {
+    searchMediathek(Math.max(0, mediathekOffset - MEDIATHEK_PAGE_SIZE));
+});
+document.getElementById("mediathekNext").addEventListener("click", () => {
+    if (mediathekOffset + MEDIATHEK_PAGE_SIZE < mediathekTotal) {
+        searchMediathek(mediathekOffset + MEDIATHEK_PAGE_SIZE);
+    }
+});
+document.getElementById("mediathekSyncButton").addEventListener("click", syncMediathekSubscriptions);
+document.getElementById("discRefresh").addEventListener("click", () => loadDiscs(true));
+document.getElementById("discNotifications").addEventListener("click", enableDiscNotifications);
+document.getElementById("discModeSave").addEventListener("click", saveDiscMode);
 document.getElementById("pauseMode").addEventListener("change", updatePauseModeFields);
 document.getElementById("pauseForm").addEventListener("submit", createPauseRule);
 document.getElementById("pauseRefresh").addEventListener("click", loadPauses);
@@ -3598,6 +4707,7 @@ loadCategories("movies");
 loadCategories("series");
 
 loadDashboard();
+loadDiscs();
 setInterval(loadDashboard, 10000);
 setInterval(() => {
     const queuePage = document.getElementById("page-queue");
@@ -3607,6 +4717,7 @@ setInterval(() => {
     const pausesPage = document.getElementById("page-pauses");
     if (pausesPage.classList.contains("active")) loadPauses();
 }, 5000);
+setInterval(loadDiscs, 5000);
 </script>
 
 </body>

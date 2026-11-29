@@ -28,25 +28,110 @@ func TestSanitize(t *testing.T) {
 func TestMoviePath(t *testing.T) {
 	got := MoviePath("/m", "The Godfather", 1972)
 	want := fp("/m/The Godfather (1972)/The Godfather (1972).mkv")
-	if got != want { t.Errorf("got %q want %q", got, want) }
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
 }
 
 func TestMoviePath_NoYear(t *testing.T) {
 	got := MoviePath("/m", "Untitled", 0)
 	want := fp("/m/Untitled/Untitled.mkv")
-	if got != want { t.Errorf("got %q want %q", got, want) }
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
 }
 
 func TestEpisodePath(t *testing.T) {
 	got := EpisodePath("/s", "Breaking Bad", 1, 1)
 	want := fp("/s/Breaking Bad/Season 01/Breaking Bad - S01E01.mkv")
-	if got != want { t.Errorf("got %q want %q", got, want) }
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestEpisodePartPathUsesPlexPartSuffix(t *testing.T) {
+	got := EpisodePartPath("/s", "Die Bergretter", 14, 2, 1)
+	want := filepath.Join("/s", "Die Bergretter", "Season 14", "Die Bergretter - S14E02 - part1.mkv")
+	if got != want {
+		t.Fatalf("EpisodePartPath() = %q, want %q", got, want)
+	}
+}
+
+func TestMediathekUnnumberedEpisodeUsesSeason00(t *testing.T) {
+	got, err := MediathekUnnumberedEpisodePath("/s", "Show", "Folge", 1730000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join("/s", "Show", "Season 00", "Show - 2024-10-27 - Folge.mkv")
+	if got != want {
+		t.Fatalf("MediathekUnnumberedEpisodePath() = %q, want %q", got, want)
+	}
 }
 
 func TestEpisodePath_DoubleDigitSeason(t *testing.T) {
 	got := EpisodePath("/s", "Show", 12, 7)
 	want := fp("/s/Show/Season 12/Show - S12E07.mkv")
-	if got != want { t.Errorf("got %q want %q", got, want) }
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestMediathekEpisodePathUsesAirDateWhenAvailable(t *testing.T) {
+	got, err := MediathekEpisodePath("/s", "Show", "News", 1730000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fp("/s/Show/Show - 2024-10-27 - News.mkv")
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestMediathekEpisodePathWithoutAirDate(t *testing.T) {
+	got, err := MediathekEpisodePath("/s", "Show", "News", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fp("/s/Show/Show - News.mkv")
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}
+
+func TestMovieExtraPath(t *testing.T) {
+	got, err := MovieExtraPath("/m", "The Godfather", 1972, "Making Of", "behindthescenes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fp("/m/The Godfather (1972)/Making Of-behindthescenes.mkv")
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+	for _, invalidTitle := range []string{"", "////"} {
+		if _, err := MovieExtraPath("/m", invalidTitle, 1972, "Making Of", "behindthescenes"); err == nil {
+			t.Errorf("MovieExtraPath(%q) unexpectedly succeeded", invalidTitle)
+		}
+	}
+}
+
+func TestSeriesExtraPaths(t *testing.T) {
+	got, err := SeriesExtraPath("/s", "Chicago Fire", 12, "Season 12 feature", "featurette")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fp("/s/Chicago Fire/Season 12/Featurettes/Season 12 feature.mkv")
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+
+	got, err = EpisodeExtraPath("/s", "Chicago Fire", 12, 1, "interview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = fp("/s/Chicago Fire/Season 12/Chicago Fire - S12E01-interview.mkv")
+	if got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
 }
 
 func TestExtractYear(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var (
@@ -65,3 +66,97 @@ func EpisodePath(root, show string, season, episode int) string {
 	)
 }
 
+func EpisodePartPath(root, show string, season, episode, part int) string {
+	path := EpisodePath(root, show, season, episode)
+	if part < 1 {
+		return path
+	}
+	extension := filepath.Ext(path)
+	return strings.TrimSuffix(path, extension) + fmt.Sprintf(" - part%d", part) + extension
+}
+
+func MediathekEpisodePath(root, show, title string, timestamp int64) (string, error) {
+	series := Sanitize(show)
+	episodeTitle := Sanitize(title)
+	if series == "" || episodeTitle == "" {
+		return "", fmt.Errorf("series and episode titles are required")
+	}
+	name := series + " - " + episodeTitle
+	if timestamp > 0 {
+		name = series + " - " + time.Unix(timestamp, 0).UTC().Format("2006-01-02") + " - " + episodeTitle
+	}
+	return filepath.Join(root, series, name+".mkv"), nil
+}
+
+func MediathekUnnumberedEpisodePath(root, show, title string, timestamp int64) (string, error) {
+	series := Sanitize(show)
+	episodeTitle := Sanitize(title)
+	if series == "" || episodeTitle == "" {
+		return "", fmt.Errorf("series and episode titles are required")
+	}
+	name := series + " - " + episodeTitle
+	if timestamp > 0 {
+		name = series + " - " + time.Unix(timestamp, 0).UTC().Format("2006-01-02") + " - " + episodeTitle
+	}
+	return filepath.Join(root, series, "Season 00", name+".mkv"), nil
+}
+
+var extraCategories = map[string]struct {
+	movieSuffix string
+	directory   string
+}{
+	"behindthescenes": {movieSuffix: "behindthescenes", directory: "Behind The Scenes"},
+	"deleted":         {movieSuffix: "deleted", directory: "Deleted Scenes"},
+	"featurette":      {movieSuffix: "featurette", directory: "Featurettes"},
+	"interview":       {movieSuffix: "interview", directory: "Interviews"},
+	"scene":           {movieSuffix: "scene", directory: "Scenes"},
+	"short":           {movieSuffix: "short", directory: "Shorts"},
+	"trailer":         {movieSuffix: "trailer", directory: "Trailers"},
+	"other":           {movieSuffix: "other", directory: "Other"},
+}
+
+func MovieExtraPath(root, title string, year int, extraName, category string) (string, error) {
+	extra, ok := extraCategories[category]
+	if !ok {
+		return "", fmt.Errorf("unsupported Plex extra category %q", category)
+	}
+	if Sanitize(title) == "" || year < 0 {
+		return "", fmt.Errorf("movie title and a non-negative year are required")
+	}
+	name := Sanitize(extraName)
+	if name == "" {
+		return "", fmt.Errorf("extra name is required")
+	}
+	return filepath.Join(root, movieFolder(title, year), name+"-"+extra.movieSuffix+".mkv"), nil
+}
+
+func SeriesExtraPath(root, show string, season int, extraName, category string) (string, error) {
+	extra, ok := extraCategories[category]
+	if !ok {
+		return "", fmt.Errorf("unsupported Plex extra category %q", category)
+	}
+	name := Sanitize(extraName)
+	series := Sanitize(show)
+	if name == "" || series == "" {
+		return "", fmt.Errorf("series and extra names are required")
+	}
+	parent := filepath.Join(root, series)
+	if season > 0 {
+		parent = filepath.Join(parent, fmt.Sprintf("Season %02d", season))
+	}
+	return filepath.Join(parent, extra.directory, name+".mkv"), nil
+}
+
+func EpisodeExtraPath(root, show string, season, episode int, category string) (string, error) {
+	extra, ok := extraCategories[category]
+	if !ok {
+		return "", fmt.Errorf("unsupported Plex extra category %q", category)
+	}
+	if season < 0 || episode < 1 {
+		return "", fmt.Errorf("episode extras require a non-negative season and positive episode")
+	}
+	episodePath := EpisodePath(root, show, season, episode)
+	extension := filepath.Ext(episodePath)
+	name := strings.TrimSuffix(episodePath, extension)
+	return name + "-" + extra.movieSuffix + extension, nil
+}

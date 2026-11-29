@@ -54,6 +54,77 @@ func TestEnqueueDuplicateBlocked(t *testing.T) {
 	}
 }
 
+func TestSourceQueueAllowsDistinctIDsAndClaimsBySource(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.EnqueueJob(ctx, "vod", 100, "/iptv/movie.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 100, "movie", "/mediathek/movie.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 100, "movie", "/duplicate.mkv"); !errors.Is(err, ErrAlreadyQueued) {
+		t.Fatalf("duplicate mediathek job error = %v, want ErrAlreadyQueued", err)
+	}
+
+	mediathekJob, err := s.ClaimNextForSource(ctx, SourceMediathek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mediathekJob == nil || mediathekJob.Source != SourceMediathek || mediathekJob.ContentType != "movie" {
+		t.Fatalf("Mediathek claim = %+v", mediathekJob)
+	}
+	iptvJob, err := s.ClaimNextForSource(ctx, SourceIPTV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iptvJob == nil || iptvJob.Source != SourceIPTV || iptvJob.ContentType != "movie" {
+		t.Fatalf("IPTV claim = %+v", iptvJob)
+	}
+}
+
+func TestClaimNextForSourceRejectsUnknownSource(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.ClaimNextForSource(context.Background(), "other"); err == nil {
+		t.Fatal("unsupported source was accepted")
+	}
+}
+
+func TestRequeueInterruptedJobsForSourceIsIsolated(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	iptvID, err := s.EnqueueJob(ctx, "vod", 100, "/iptv.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediathekID, err := s.EnqueueSourceJob(ctx, SourceMediathek, "vod", 100, "movie", "/mediathek.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNextForSource(ctx, SourceIPTV); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNextForSource(ctx, SourceMediathek); err != nil {
+		t.Fatal(err)
+	}
+
+	if count, err := s.RequeueInterruptedJobsForSource(ctx, SourceMediathek); err != nil || count != 1 {
+		t.Fatalf("requeued count = %d, err = %v; want 1 interrupted Mediathek job", count, err)
+	}
+	iptvStatus, err := s.GetJobStatus(ctx, iptvID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediathekStatus, err := s.GetJobStatus(ctx, mediathekID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if iptvStatus != "active" || mediathekStatus != "pending" {
+		t.Fatalf("statuses after source recovery: IPTV=%q Mediathek=%q", iptvStatus, mediathekStatus)
+	}
+}
+
 func TestCancelAndDeleteJob(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

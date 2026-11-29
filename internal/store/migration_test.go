@@ -80,7 +80,7 @@ func TestOpen_ConcurrentLegacyMigrations(t *testing.T) {
 	}
 	for _, column := range []string{
 		"series_id", "season_number", "episode_number",
-		"queue_position", "phase", "phase_started_at",
+		"queue_position", "phase", "phase_started_at", "source", "content_type",
 	} {
 		if !columns[column] {
 			t.Errorf("jobs table is missing migrated column %q", column)
@@ -92,6 +92,65 @@ func TestOpen_ConcurrentLegacyMigrations(t *testing.T) {
 	}
 	if completedPhase != "completed" {
 		t.Errorf("completed job phase = %q, want completed", completedPhase)
+	}
+	var source, contentType string
+	if err := st.DB().QueryRow(`SELECT source,content_type FROM jobs WHERE source_id=1`).Scan(&source, &contentType); err != nil {
+		t.Fatal(err)
+	}
+	if source != SourceIPTV || contentType != "series_episode" {
+		t.Errorf("migrated source/type = %q/%q, want iptv/series_episode", source, contentType)
+	}
+}
+
+func TestOpenMigratesDiscMappingMetadata(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "disc-legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+		CREATE TABLE disc_jobs (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			disc_key TEXT NOT NULL,
+			media_type TEXT NOT NULL,
+			mode TEXT NOT NULL,
+			item_type TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			year INTEGER,
+			series_title TEXT NOT NULL DEFAULT '',
+			season_number INTEGER,
+			episode_number INTEGER,
+			source_path TEXT NOT NULL,
+			dest_path TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'pending',
+			phase TEXT NOT NULL DEFAULT 'staged',
+			progress_bytes INTEGER NOT NULL DEFAULT 0,
+			total_bytes INTEGER NOT NULL DEFAULT 0,
+			last_error TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	columns, err := tableColumns(mustConn(t, st.DB()), "disc_jobs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"parent_title", "extra_scope", "extra_category"} {
+		if !columns[column] {
+			t.Errorf("disc_jobs table is missing migrated %s column", column)
+		}
 	}
 }
 

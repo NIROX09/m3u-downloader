@@ -80,6 +80,15 @@ func applySchemaAndMigrations(db *sql.DB) (err error) {
 	if err := migrateJobQueueMetadata(conn); err != nil {
 		return fmt.Errorf("migrate job queue metadata: %w", err)
 	}
+	if err := migrateJobSourceMetadata(conn); err != nil {
+		return fmt.Errorf("migrate job source metadata: %w", err)
+	}
+	if err := migrateMediathekItemMapping(conn); err != nil {
+		return fmt.Errorf("migrate Mediathek item mapping: %w", err)
+	}
+	if err := migrateDiscMappingMetadata(conn); err != nil {
+		return fmt.Errorf("migrate disc mapping metadata: %w", err)
+	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return fmt.Errorf("commit schema migration: %w", err)
 	}
@@ -100,6 +109,27 @@ func tableColumns(conn *sql.Conn, table string) (map[string]bool, error) {
 		var name, colType string
 		var defaultValue sql.NullString
 		if err := rows.Scan(&cid, &name, &colType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return nil, err
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return columns, nil
+}
+
+func indexColumns(conn *sql.Conn, index string) (map[string]bool, error) {
+	rows, err := conn.QueryContext(context.Background(), `PRAGMA index_info(`+index+`)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	columns := make(map[string]bool)
+	for rows.Next() {
+		var sequence, columnID int
+		var name string
+		if err := rows.Scan(&sequence, &columnID, &name); err != nil {
 			return nil, err
 		}
 		columns[name] = true
@@ -169,6 +199,7 @@ func migrateJobQueueMetadata(conn *sql.Conn) error {
 		if _, err := conn.ExecContext(context.Background(), `ALTER TABLE jobs ADD COLUMN queue_position INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
+
 	}
 	if !columns["phase"] {
 		if _, err := conn.ExecContext(context.Background(), `ALTER TABLE jobs ADD COLUMN phase TEXT NOT NULL DEFAULT 'queued'`); err != nil {
@@ -203,5 +234,95 @@ func migrateJobQueueMetadata(conn *sql.Conn) error {
 			UPDATE jobs
 			SET phase='download'
 			WHERE status='active' AND phase='queued'`)
+	return err
+}
+
+func migrateDiscMappingMetadata(conn *sql.Conn) error {
+	columns, err := tableColumns(conn, "disc_jobs")
+	if err != nil {
+		return err
+	}
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
+		{name: "parent_title", definition: `TEXT NOT NULL DEFAULT ''`},
+		{name: "extra_scope", definition: `TEXT NOT NULL DEFAULT ''`},
+		{name: "extra_category", definition: `TEXT NOT NULL DEFAULT ''`},
+	} {
+		if columns[column.name] {
+			continue
+		}
+		if _, err := conn.ExecContext(context.Background(),
+			`ALTER TABLE disc_jobs ADD COLUMN `+column.name+` `+column.definition); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateMediathekItemMapping(conn *sql.Conn) error {
+	columns, err := tableColumns(conn, "mediathek_items")
+	if err != nil {
+		return err
+	}
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
+		{name: "series_title", definition: `TEXT NOT NULL DEFAULT ''`},
+		{name: "season_number", definition: `INTEGER`},
+		{name: "episode_number", definition: `INTEGER`},
+	} {
+		if columns[column.name] {
+			continue
+		}
+		if _, err := conn.ExecContext(context.Background(),
+			`ALTER TABLE mediathek_items ADD COLUMN `+column.name+` `+column.definition); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateJobSourceMetadata(conn *sql.Conn) error {
+	columns, err := tableColumns(conn, "jobs")
+	if err != nil {
+		return err
+	}
+	if !columns["source"] {
+		if _, err := conn.ExecContext(context.Background(),
+			`ALTER TABLE jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'iptv' CHECK(source IN ('iptv','mediathek','disc'))`); err != nil {
+			return err
+		}
+	}
+	if !columns["content_type"] {
+		if _, err := conn.ExecContext(context.Background(),
+			`ALTER TABLE jobs ADD COLUMN content_type TEXT NOT NULL DEFAULT 'unknown' CHECK(content_type IN ('movie','series_episode','unknown'))`); err != nil {
+			return err
+		}
+	}
+	if _, err := conn.ExecContext(context.Background(), `
+		UPDATE jobs
+		SET content_type=CASE kind WHEN 'vod' THEN 'movie' WHEN 'episode' THEN 'series_episode' ELSE 'unknown' END
+		WHERE source='iptv' AND content_type='unknown'`); err != nil {
+		return err
+	}
+	index, err := indexColumns(conn, "idx_jobs_active_unique")
+	if err != nil {
+		return err
+	}
+	if !index["source"] {
+		if _, err := conn.ExecContext(context.Background(), `DROP INDEX IF EXISTS idx_jobs_active_unique`); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(context.Background(), `
+			CREATE UNIQUE INDEX idx_jobs_active_unique
+			ON jobs(source,kind,source_id) WHERE status IN ('pending','active')`); err != nil {
+			return err
+		}
+	}
+	_, err = conn.ExecContext(context.Background(),
+		`CREATE INDEX IF NOT EXISTS idx_jobs_source_status ON jobs(source,status)`)
 	return err
 }
