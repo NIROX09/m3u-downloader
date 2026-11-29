@@ -480,6 +480,8 @@ func (s *Server) Handler(frontend fs.FS) (http.Handler, error) {
 	mux.HandleFunc("GET /api/mediathek/items", s.handleMediathekItems)
 	mux.HandleFunc("GET /api/mediathek/series", s.handleMediathekSeries)
 	mux.HandleFunc("POST /api/mediathek/series/queue", s.handleQueueMediathekSeries)
+	mux.HandleFunc("DELETE /api/mediathek/queue/season", s.handleRemoveMediathekSeasonQueue)
+	mux.HandleFunc("DELETE /api/mediathek/queue/series", s.handleRemoveMediathekSeriesQueue)
 	mux.HandleFunc("POST /api/mediathek/items/{id}/classification", s.handleClassifyMediathekItem)
 	mux.HandleFunc("POST /api/mediathek/queue", s.handleQueueMediathekItem)
 	mux.HandleFunc("GET /api/mediathek/subscriptions", s.handleListMediathekSubscriptions)
@@ -499,6 +501,7 @@ func (s *Server) Handler(frontend fs.FS) (http.Handler, error) {
 	mux.HandleFunc("POST /api/queue/series", s.handleQueueSeries)
 	mux.HandleFunc("DELETE /api/queue/series", s.handleRemoveSeriesFromQueue)
 	mux.HandleFunc("GET /api/jobs", s.handleListJobs)
+	mux.HandleFunc("DELETE /api/jobs/completed", s.handleDeleteCompletedJobs)
 	mux.HandleFunc("POST /api/jobs/{id}/retry", s.handleRetryJob)
 	mux.HandleFunc("POST /api/jobs/{id}/request-redownload", s.handleRequestMediathekJobRedownload)
 	mux.HandleFunc("POST /api/jobs/{id}/confirm-redownload", s.handleConfirmMediathekRedownload)
@@ -1959,6 +1962,19 @@ func (s *Server) handleDeleteJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"status": "deleted", "message": "Auftrag wurde entfernt."})
+}
+
+func (s *Server) handleDeleteCompletedJobs(w http.ResponseWriter, r *http.Request) {
+	removed, err := s.store.DeleteCompletedJobs(r.Context())
+	if err != nil {
+		http.Error(w, fmt.Sprintf("remove completed jobs: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"status":        "deleted",
+		"deleted_count": removed,
+		"message":       fmt.Sprintf("%d abgeschlossene Warteschlangeneinträge entfernt; Mediendateien wurden nicht gelöscht.", removed),
+	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

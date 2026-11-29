@@ -570,3 +570,84 @@ func TestFailJobAfterMaxAttempts(t *testing.T) {
 		t.Errorf("re-enqueue after failure: %v", err)
 	}
 }
+
+func TestRemoveMediathekEpisodeJobsAndDeleteCompletedJobs(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	items := []MediathekItemRow{
+		{ExternalKey: "show-s1-pending", ContentType: "unknown", Title: "Episode 1"},
+		{ExternalKey: "show-s1-completed", ContentType: "unknown", Title: "Episode 2"},
+		{ExternalKey: "show-s2-pending", ContentType: "unknown", Title: "Episode 3"},
+		{ExternalKey: "other-show-pending", ContentType: "unknown", Title: "Episode 4"},
+	}
+	if err := s.UpsertMediathekItems(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	type queuedItem struct {
+		key    string
+		title  string
+		season int
+	}
+	queued := []queuedItem{
+		{key: "show-s1-pending", title: "Testserie", season: 1},
+		{key: "show-s1-completed", title: "Testserie", season: 1},
+		{key: "show-s2-pending", title: "Testserie", season: 2},
+		{key: "other-show-pending", title: "Andere Serie", season: 1},
+	}
+	jobIDs := make(map[string]int64, len(queued))
+	for index, item := range queued {
+		stored, err := s.GetMediathekItemByExternalKey(ctx, item.key)
+		if err != nil || stored == nil {
+			t.Fatalf("load Mediathek item %q = %+v, err=%v", item.key, stored, err)
+		}
+		season, episode := item.season, index+1
+		if err := s.SetMediathekMapping(ctx, stored.ID, "series_episode", item.title, &season, &episode); err != nil {
+			t.Fatal(err)
+		}
+		jobID, err := s.EnqueueMediathekItem(ctx, stored.ID, "/series/"+item.key+".mkv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobIDs[item.key] = jobID
+	}
+	if err := s.CompleteJob(ctx, jobIDs["show-s1-completed"]); err != nil {
+		t.Fatal(err)
+	}
+	completedIPTVID, err := s.EnqueueJob(ctx, "vod", 987, "/movies/completed.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteJob(ctx, completedIPTVID); err != nil {
+		t.Fatal(err)
+	}
+
+	season := 1
+	removed, err := s.RemoveMediathekEpisodeJobs(ctx, " Testserie ", &season)
+	if err != nil || removed != 1 {
+		t.Fatalf("removed Mediathek season jobs = %d, err=%v; want 1", removed, err)
+	}
+	if status, err := s.GetJobStatus(ctx, jobIDs["show-s1-completed"]); err != nil || status != "completed" {
+		t.Fatalf("completed season job status = %q, err=%v", status, err)
+	}
+	if status, err := s.GetJobStatus(ctx, jobIDs["show-s2-pending"]); err != nil || status != "pending" {
+		t.Fatalf("other-season job status = %q, err=%v", status, err)
+	}
+
+	removed, err = s.RemoveMediathekEpisodeJobs(ctx, "Testserie", nil)
+	if err != nil || removed != 1 {
+		t.Fatalf("removed Mediathek series jobs = %d, err=%v; want 1", removed, err)
+	}
+	if status, err := s.GetJobStatus(ctx, jobIDs["other-show-pending"]); err != nil || status != "pending" {
+		t.Fatalf("other-series job status = %q, err=%v", status, err)
+	}
+
+	removed, err = s.DeleteCompletedJobs(ctx)
+	if err != nil || removed != 2 {
+		t.Fatalf("deleted completed jobs = %d, err=%v; want 2", removed, err)
+	}
+	for _, id := range []int64{jobIDs["show-s1-completed"], completedIPTVID} {
+		if status, err := s.GetJobStatus(ctx, id); err != nil || status != "" {
+			t.Fatalf("deleted completed job %d status = %q, err=%v", id, status, err)
+		}
+	}
+}

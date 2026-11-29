@@ -542,3 +542,36 @@ func (s *Server) handleQueueMediathekSeries(w http.ResponseWriter, r *http.Reque
 		"already_queued_count": alreadyQueued, "skipped_count": skipped,
 	})
 }
+
+func (s *Server) handleRemoveMediathekSeriesQueue(w http.ResponseWriter, r *http.Request) {
+	title := strings.TrimSpace(r.URL.Query().Get("series_title"))
+	if title == "" {
+		http.Error(w, "series_title is required", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	removed, err := s.store.RemoveMediathekEpisodeJobs(ctx, title, nil)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("remove Mediathek series from queue: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "removed", "removed_count": removed})
+}
+
+func (s *Server) handleRemoveMediathekSeasonQueue(w http.ResponseWriter, r *http.Request) {
+	title := strings.TrimSpace(r.URL.Query().Get("series_title"))
+	seasonNumber, err := strconv.Atoi(r.URL.Query().Get("season"))
+	if title == "" || err != nil || seasonNumber < 0 {
+		http.Error(w, "series_title and a non-negative season are required", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	removed, err := s.store.RemoveMediathekEpisodeJobs(ctx, title, &seasonNumber)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("remove Mediathek season from queue: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"status": "removed", "removed_count": removed})
+}

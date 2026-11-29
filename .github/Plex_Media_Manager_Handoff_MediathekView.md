@@ -1065,3 +1065,54 @@ Codeänderungen.
   Neustart; `/api/health` meldet `ok`. Dabei waren 0 Aufträge aktiv und
   162 ausstehende Aufträge vorhanden; diese blieben in der Datenbank
   erhalten.
+
+------------------------------------------------------------------------
+
+## Laufendes Update – Queue-Bereinigung
+
+- Die Mediathek-Warteschlange bietet jetzt Aktionen zum Entfernen einer
+  ganzen Serie oder Staffel. Sie entfernen nicht abgeschlossene Jobs, lassen
+  erfolgreich abgeschlossene Einträge aber bestehen.
+- Ein zusätzlicher Toolbar-Button entfernt alle abgeschlossenen Einträge
+  aus der gemeinsamen IPTV-/Mediathek-Jobwarteschlange. Die Aktion verlangt
+  eine Bestätigung und löscht keine Mediendateien.
+- Neue API-Endpunkte und Store-Methoden decken Serien-, Staffel- und
+  Sammelentfernung ab. Tests prüfen Serien-/Staffelfilter, den Erhalt
+  abgeschlossener Einträge sowie die gemeinsame Entfernung abgeschlossener
+  Jobs.
+- Verifikation: `go test ./...`, `go build ./...`, `go vet ./...` und
+  `git diff --check` erfolgreich. Im Browser wurde der neue Toolbar-Button
+  angezeigt; der lokale `file:`-Aufruf kann Queue-API-Aufrufe erwartungsgemäß
+  nicht laden (HTTP 403).
+- Das installierte Binary und die laufenden Web-/Worker-Tasks wurden für
+  dieses Update nicht ersetzt oder neu gestartet.
+
+------------------------------------------------------------------------
+
+## Laufendes Update – Warteschlange auf Hochkant-Displays
+
+- Für schmale Hochkantansichten erhalten Titel und Metadaten der einzelnen
+  Queue-Kacheln die volle verfügbare Breite und umbrechen lange Texte.
+- Fortschrittsbalken nutzen ebenfalls die volle Kachelbreite. Aktionsbuttons
+  erscheinen unter Text und Fortschritt; Serien-/Staffelaktionen stehen
+  unterhalb des Fortschrittsbereichs.
+- Browserprüfung bei 390 × 844 Pixeln bestätigte gleich breite Titel-,
+  Metadaten- und Fortschrittsbereiche sowie Buttons unterhalb des Textes.
+  Go-Tests waren für die reine CSS-Änderung nicht erforderlich.
+- Binary und Web-/Worker-Tasks wurden nicht neu gebaut oder gestartet.
+
+------------------------------------------------------------------------
+
+## Laufendes Update – Build und Neustart nach Mobile-Layout
+
+- Das aktualisierte Windows-Binary wurde gebaut, mit `--help` geprüft und
+  unter `tools/m3u-downloader/m3u-dl.exe` installiert.
+- Vor dem Neustart waren 0 aktive und 0 ausstehende Aufträge vorhanden.
+  Das vorherige Binary wurde gesichert als
+  `m3u-dl.exe.pre-mobile-layout-20261129-2302`.
+- `PlexMediaManager-Worker` und `PlexMediaManager-Web` laufen wieder.
+  `/api/health` meldet `ok` und `database: connected`; der Webserver liefert
+  die neue Hochkant-CSS-Regel aus. Nach dem Neustart blieben 0 Aufträge aktiv
+  und 0 ausstehend; die Oberfläche listet 193 abgeschlossene Aufträge.
+- SHA-256 des installierten Binaries:
+  `E0C0FAE74552D28BBF1F7A0D943712DF86571F5902C48E91D061E65FD732F599`.

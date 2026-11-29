@@ -1007,6 +1007,56 @@
             }
         }
 
+        @media (max-width: 650px) and (orientation: portrait) {
+            .queue-job-header {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) auto;
+                align-items: start;
+            }
+            .queue-job-name {
+                grid-column: 1 / -1;
+                width: 100%;
+            }
+            .queue-job-header > .media-tag {
+                max-width: 100%;
+                white-space: normal;
+            }
+            .queue-progress,
+            .queue-group-progress,
+            .queue-episode-progress {
+                width: 100%;
+                min-width: 0;
+            }
+            .queue-group-header > .queue-aggregate,
+            .queue-season-header > .queue-aggregate {
+                flex-basis: 100%;
+                width: 100%;
+            }
+            .queue-group-header > .queue-remove,
+            .queue-season-header > .queue-remove {
+                flex: 1 1 100%;
+            }
+            .queue-episode-row {
+                grid-template-columns: minmax(0, 1fr);
+            }
+            .queue-episode-row > .queue-drag-handle,
+            .queue-episode-main,
+            .queue-row-actions {
+                grid-column: 1;
+            }
+            .queue-episode-main,
+            .queue-row-actions {
+                width: 100%;
+            }
+            .queue-row-actions {
+                justify-content: flex-start;
+            }
+            .queue-row-actions .action {
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
+        }
+
         .queue-danger { color: #ff9ca7 !important; }
 
         .pause-overview {
@@ -1574,6 +1624,7 @@
         <h2>Download-Warteschlange</h2>
         <div class="queue-toolbar">
             <span class="muted" id="queueCount">Aufträge werden geladen ...</span>
+            <button class="action" id="queueClearCompleted" type="button" disabled>Abgeschlossene entfernen</button>
             <button class="action" id="queueRefresh">Aktualisieren</button>
         </div>
         <div id="queueList" class="queue-list">
@@ -2098,6 +2149,7 @@ async function loadQueue() {
     const requestVersion = ++queueLoadGeneration;
     const list = document.getElementById("queueList");
     const count = document.getElementById("queueCount");
+    const clearCompleted = document.getElementById("queueClearCompleted");
 
     try {
         const response = await fetch("/api/jobs", {cache: "no-store"});
@@ -2109,6 +2161,9 @@ async function loadQueue() {
         const jobs = Array.isArray(data.jobs) ? data.jobs : [];
         list.innerHTML = "";
         count.textContent = `${jobs.length.toLocaleString("de-DE")} Aufträge`;
+        const completedCount = jobs.filter(job => job.status === "completed").length;
+        clearCompleted.disabled = completedCount === 0;
+        clearCompleted.textContent = `Abgeschlossene entfernen (${completedCount})`;
 
         if (!jobs.length) {
             list.innerHTML = '<div class="empty">Die Warteschlange ist leer.</div>';
@@ -2153,6 +2208,7 @@ async function loadQueue() {
     } catch (error) {
         if (requestVersion !== queueLoadGeneration || queueDragActive || queueOrderSaving) return;
         count.textContent = "Fehler beim Laden";
+        clearCompleted.disabled = true;
         list.innerHTML = "";
         const errorBox = document.createElement("div");
         errorBox.className = "queue-message error";
@@ -2210,6 +2266,68 @@ async function removeSeriesQueue(seriesID) {
     } catch (error) {
         message.textContent = `Fehler: ${error.message}`;
         message.className = "queue-message error";
+    }
+}
+
+async function removeMediathekSeasonQueue(seriesTitle, seriesID, seasonNumber) {
+    const message = document.getElementById("queueMessage");
+    const params = new URLSearchParams({series_title: seriesTitle, season: String(seasonNumber)});
+    try {
+        const response = await fetch(`/api/mediathek/queue/season?${params}`, {method: "DELETE"});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+        openQueueSeasons.delete(`${seriesID}:${seasonNumber}`);
+        message.textContent = data.removed_count > 0
+            ? `Mediathek-Staffel entfernt (${data.removed_count} Aufträge).`
+            : "Keine offenen Aufträge für diese Mediathek-Staffel.";
+        message.className = "queue-message success";
+        await loadQueue();
+        await loadDashboard();
+    } catch (error) {
+        message.textContent = `Fehler: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+async function removeMediathekSeriesQueue(seriesTitle, seriesID) {
+    const message = document.getElementById("queueMessage");
+    const params = new URLSearchParams({series_title: seriesTitle});
+    try {
+        const response = await fetch(`/api/mediathek/queue/series?${params}`, {method: "DELETE"});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+        openQueueSeries.delete(String(seriesID));
+        message.textContent = data.removed_count > 0
+            ? `Mediathek-Serie entfernt (${data.removed_count} Aufträge).`
+            : "Keine offenen Aufträge für diese Mediathek-Serie.";
+        message.className = "queue-message success";
+        await loadQueue();
+        await loadDashboard();
+    } catch (error) {
+        message.textContent = `Fehler: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+async function clearCompletedQueue() {
+    const button = document.getElementById("queueClearCompleted");
+    const message = document.getElementById("queueMessage");
+    if (button.disabled || !window.confirm("Alle erfolgreich abgeschlossenen Warteschlangeneinträge entfernen? Die Mediendateien bleiben erhalten.")) {
+        return;
+    }
+    button.disabled = true;
+    try {
+        const response = await fetch("/api/jobs/completed", {method: "DELETE"});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+        message.textContent = data.message || `${data.deleted_count || 0} abgeschlossene Aufträge entfernt.`;
+        message.className = "queue-message success";
+        await loadQueue();
+        await loadDashboard();
+    } catch (error) {
+        message.textContent = `Fehler beim Entfernen abgeschlossener Aufträge: ${error.message}`;
+        message.className = "queue-message error";
+        button.disabled = false;
     }
 }
 
@@ -2480,7 +2598,16 @@ function createSeriesQueueGroup(series) {
     seriesAggregate.append(seriesProgress, seriesMeta);
 
     seriesHeader.append(seriesToggle, seriesAggregate);
-    if (series.source !== "mediathek") {
+    if (series.source === "mediathek") {
+        const removeSeries = document.createElement("button");
+        removeSeries.type = "button";
+        removeSeries.className = "action queue-remove";
+        removeSeries.textContent = "Ganze Serie entfernen";
+        removeSeries.addEventListener("click", async () => {
+            await removeMediathekSeriesQueue(series.name, series.id);
+        });
+        seriesHeader.appendChild(removeSeries);
+    } else {
         const removeSeries = document.createElement("button");
         removeSeries.type = "button";
         removeSeries.className = "action queue-remove";
@@ -2542,7 +2669,16 @@ function createSeriesQueueGroup(series) {
             seasonAggregate.append(seasonProgress, seasonMeta);
 
             seasonHeader.append(seasonToggle, seasonAggregate);
-            if (series.source !== "mediathek") {
+            if (series.source === "mediathek") {
+                const removeSeason = document.createElement("button");
+                removeSeason.type = "button";
+                removeSeason.className = "action queue-remove";
+                removeSeason.textContent = "Ganze Staffel entfernen";
+                removeSeason.addEventListener("click", async () => {
+                    await removeMediathekSeasonQueue(series.name, series.id, seasonNumber);
+                });
+                seasonHeader.appendChild(removeSeason);
+            } else {
                 const removeSeason = document.createElement("button");
                 removeSeason.type = "button";
                 removeSeason.className = "action queue-remove";
@@ -4720,6 +4856,7 @@ updateNsfwButton(document.getElementById("movieNsfw"));
 updateNsfwButton(document.getElementById("seriesNsfw"));
 
 document.getElementById("queueRefresh").addEventListener("click", loadQueue);
+document.getElementById("queueClearCompleted").addEventListener("click", clearCompletedQueue);
 document.getElementById("mediathekSearchButton").addEventListener("click", () => searchMediathek(0));
 document.getElementById("mediathekSearch").addEventListener("keydown", event => {
     if (event.key === "Enter") searchMediathek(0);

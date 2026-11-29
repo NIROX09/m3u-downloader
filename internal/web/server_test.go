@@ -353,6 +353,100 @@ func TestMediathekFailedRedownloadHTTPRequiresConfirmation(t *testing.T) {
 	}
 }
 
+func TestQueueCleanupHTTPRoutes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	items := []store.MediathekItemRow{
+		{ExternalKey: "cleanup-s1-pending", ContentType: "unknown", Title: "Episode 1"},
+		{ExternalKey: "cleanup-s1-completed", ContentType: "unknown", Title: "Episode 2"},
+		{ExternalKey: "cleanup-s2-pending", ContentType: "unknown", Title: "Episode 3"},
+	}
+	if err := st.UpsertMediathekItems(ctx, items); err != nil {
+		t.Fatal(err)
+	}
+	jobIDs := make(map[string]int64, len(items))
+	for index, item := range items {
+		stored, err := st.GetMediathekItemByExternalKey(ctx, item.ExternalKey)
+		if err != nil || stored == nil {
+			t.Fatalf("load item %q = %+v, err=%v", item.ExternalKey, stored, err)
+		}
+		season, episode := 1, index+1
+		if index == 2 {
+			season = 2
+		}
+		if err := st.SetMediathekMapping(ctx, stored.ID, "series_episode", "Testserie", &season, &episode); err != nil {
+			t.Fatal(err)
+		}
+		id, err := st.EnqueueMediathekItem(ctx, stored.ID, filepath.Join(t.TempDir(), item.ExternalKey+".mkv"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobIDs[item.ExternalKey] = id
+	}
+	if err := st.CompleteJob(ctx, jobIDs["cleanup-s1-completed"]); err != nil {
+		t.Fatal(err)
+	}
+	iptvID, err := st.EnqueueJob(ctx, "vod", 442, filepath.Join(t.TempDir(), "completed.mkv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteJob(ctx, iptvID); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, err := New(st, nil, catalog.EnqueueConfig{}).Handler(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seasonResponse := httptest.NewRecorder()
+	handler.ServeHTTP(seasonResponse, httptest.NewRequest(
+		http.MethodDelete, "/api/mediathek/queue/season?series_title=Testserie&season=1", nil,
+	))
+	var seasonResult struct {
+		RemovedCount int `json:"removed_count"`
+	}
+	if err := json.Unmarshal(seasonResponse.Body.Bytes(), &seasonResult); err != nil {
+		t.Fatal(err)
+	}
+	if seasonResponse.Code != http.StatusOK || seasonResult.RemovedCount != 1 {
+		t.Fatalf("Mediathek season removal = %d, %+v", seasonResponse.Code, seasonResult)
+	}
+
+	seriesResponse := httptest.NewRecorder()
+	handler.ServeHTTP(seriesResponse, httptest.NewRequest(
+		http.MethodDelete, "/api/mediathek/queue/series?series_title=Testserie", nil,
+	))
+	var seriesResult struct {
+		RemovedCount int `json:"removed_count"`
+	}
+	if err := json.Unmarshal(seriesResponse.Body.Bytes(), &seriesResult); err != nil {
+		t.Fatal(err)
+	}
+	if seriesResponse.Code != http.StatusOK || seriesResult.RemovedCount != 1 {
+		t.Fatalf("Mediathek series removal = %d, %+v", seriesResponse.Code, seriesResult)
+	}
+
+	completedResponse := httptest.NewRecorder()
+	handler.ServeHTTP(completedResponse, httptest.NewRequest(http.MethodDelete, "/api/jobs/completed", nil))
+	var completedResult struct {
+		DeletedCount int `json:"deleted_count"`
+	}
+	if err := json.Unmarshal(completedResponse.Body.Bytes(), &completedResult); err != nil {
+		t.Fatal(err)
+	}
+	if completedResponse.Code != http.StatusOK || completedResult.DeletedCount != 2 {
+		t.Fatalf("completed job deletion = %d, %+v", completedResponse.Code, completedResult)
+	}
+}
+
 func TestMediathekSubscriptionRoutes(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {

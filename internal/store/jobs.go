@@ -619,3 +619,46 @@ func (s *Store) RemoveQueuedEpisodeJobsForSeason(ctx context.Context, seriesID, 
 	}
 	return int(affected), nil
 }
+
+func (s *Store) RemoveMediathekEpisodeJobs(ctx context.Context, seriesTitle string, seasonNumber *int) (int, error) {
+	seriesTitle = strings.TrimSpace(seriesTitle)
+	if seriesTitle == "" {
+		return 0, fmt.Errorf("series title is required")
+	}
+	query := `
+		DELETE FROM jobs
+		WHERE source=? AND kind='episode' AND status!='completed'
+		  AND source_id IN (
+		    SELECT id FROM mediathek_items
+		    WHERE content_type='series_episode' AND series_title=? COLLATE NOCASE`
+	args := []any{SourceMediathek, seriesTitle}
+	if seasonNumber != nil {
+		if *seasonNumber < 0 {
+			return 0, fmt.Errorf("season number must be non-negative")
+		}
+		query += ` AND COALESCE(season_number,0)=?`
+		args = append(args, *seasonNumber)
+	}
+	query += `)`
+	result, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return int(affected), nil
+}
+
+func (s *Store) DeleteCompletedJobs(ctx context.Context) (int, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM jobs WHERE status='completed'`)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return int(affected), nil
+}
