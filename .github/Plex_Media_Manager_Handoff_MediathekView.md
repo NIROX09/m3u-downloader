@@ -973,3 +973,13 @@ Codeänderungen.
   Die geplanten Tasks `PlexMediaManager-Web` und
   `PlexMediaManager-Worker` laufen wieder. Das vorherige Binary liegt
   als `m3u-dl.exe.pre-final-20261129-124103` für Rollback bereit.
+
+------------------------------------------------------------------------
+
+## Laufendes Update – Test-Code-Problems
+
+- In `internal/mediathek/sync_test.go` und
+  `internal/web/server_test.go` wurde die redundante Kombination
+  `[]byte(fmt.Sprintf(...))` durch `fmt.Appendf(nil, ...)` ersetzt.
+- Die Problems-Prüfung meldet in beiden Dateien keine Fehler mehr;
+  `go test ./internal/web ./internal/mediathek` besteht.

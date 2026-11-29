@@ -292,14 +292,14 @@ func TestMediathekSubscriptionRoutes(t *testing.T) {
 	airedAt := time.Now().Add(time.Hour).Unix()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(fmt.Sprintf(`{
+		_, _ = w.Write(fmt.Appendf(nil, `{
 			"result":{"results":[{
 				"id":"subscription-episode","channel":"ARD","topic":"Meine Sendung",
 				"title":"Neue Folge","timestamp":%d,
 				"url_video":"https://example.test/episode.mp4"
 			}],"queryInfo":{"totalResults":1}},
 			"err":null
-		}`, airedAt)))
+		}`, airedAt))
 	}))
 	defer api.Close()
 	client, err := mediathek.NewClient(api.URL, api.Client())

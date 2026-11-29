@@ -41,7 +41,7 @@ func TestSynchronizerQueuesExactSubscribedEpisodesOnce(t *testing.T) {
 			t.Errorf("subscription search query = %+v", query)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(fmt.Sprintf(`{
+		_, _ = w.Write(fmt.Appendf(nil, `{
 			"result":{"results":[
 				{"id":"episode-1","channel":"ARD","topic":"Meine Sendung","title":"Neue Folge",
 				 "timestamp":%d,"duration":1800,"url_video":"https://example.test/one.mp4"},
@@ -53,7 +53,7 @@ func TestSynchronizerQueuesExactSubscribedEpisodesOnce(t *testing.T) {
 				 "timestamp":1730000003,"url_video":"https://example.test/old.mp4"}
 			],"queryInfo":{"totalResults":4}},
 			"err":null
-		}`, airedAt)))
+		}`, airedAt))
 	}))
 	defer api.Close()
 	client, err := NewClient(api.URL, api.Client())
