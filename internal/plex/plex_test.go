@@ -118,6 +118,28 @@ func TestMovieExtraPath(t *testing.T) {
 	if got != want {
 		t.Errorf("got %q want %q", got, want)
 	}
+	for _, test := range []struct {
+		category string
+		suffix   string
+	}{
+		{"behindthescenes", "behindthescenes"},
+		{"deleted", "deleted"},
+		{"featurette", "featurette"},
+		{"interview", "interview"},
+		{"scene", "scene"},
+		{"short", "short"},
+		{"trailer", "trailer"},
+		{"other", "other"},
+	} {
+		path, err := MovieExtraPath("/m", "The Godfather", 1972, "Making Of", test.category)
+		if err != nil {
+			t.Fatalf("MovieExtraPath category %q: %v", test.category, err)
+		}
+		want := fp("/m/The Godfather (1972)/Making Of-" + test.suffix + ".mkv")
+		if path != want {
+			t.Errorf("MovieExtraPath category %q = %q, want %q", test.category, path, want)
+		}
+	}
 	for _, invalidTitle := range []string{"", "////"} {
 		if _, err := MovieExtraPath("/m", invalidTitle, 1972, "Making Of", "behindthescenes"); err == nil {
 			t.Errorf("MovieExtraPath(%q) unexpectedly succeeded", invalidTitle)

@@ -1227,10 +1227,182 @@
             background: var(--surface);
         }
 
+        .disc-group-card {
+            display: grid;
+            gap: 18px;
+            margin-bottom: 16px;
+            padding: 20px;
+            border: 1px solid #3b4658;
+            border-radius: 12px;
+            background: linear-gradient(160deg, #1d2531, #171d27);
+        }
+
+        .disc-group-card > summary {
+            cursor: pointer;
+            list-style-position: inside;
+        }
+
+        .disc-file-list {
+            display: grid;
+            gap: 10px;
+        }
+
+        .disc-file-row {
+            display: grid;
+            grid-template-columns: minmax(180px, 0.8fr) minmax(0, 1.6fr);
+            align-items: start;
+            gap: 16px;
+            padding: 14px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: rgba(8, 12, 19, 0.28);
+        }
+
+        .disc-file-row > div:last-child {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+            align-items: start;
+            gap: 10px;
+        }
+
+        .disc-source-filename {
+            font-size: 14px;
+            font-weight: 750;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+        }
+
+        .disc-mapping-grid > .pause-field {
+            min-width: 0;
+        }
+
+        .disc-mapping-grid > .pause-field > label {
+            font-size: 12px;
+            line-height: 1.4;
+        }
+
+        .disc-group-card .disc-mapping-grid {
+            gap: 12px;
+        }
+
+        @media (max-width: 760px) {
+            .disc-group-card { padding: 14px; }
+            .disc-file-row { grid-template-columns: 1fr; gap: 10px; }
+            .disc-file-row > div:last-child { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); }
+        }
+
+        .disc-live-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 14px;
+            margin-top: 16px;
+        }
+
+        .disc-live-card {
+            display: grid;
+            gap: 10px;
+            min-width: 0;
+            padding: 18px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface);
+        }
+
+        .disc-live-card strong {
+            font-size: 17px;
+            overflow-wrap: anywhere;
+        }
+
+        .disc-live-label {
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .disc-history > summary {
+            cursor: pointer;
+            padding: 14px 16px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface);
+            font-weight: 700;
+        }
+
+        .disc-history[open] > summary {
+            margin-bottom: 12px;
+        }
+
+        .disc-title-preview-card {
+            display: grid;
+            gap: 12px;
+            padding: 16px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface);
+        }
+
+        .disc-title-preview-list {
+            display: grid;
+            gap: 8px;
+            max-height: 420px;
+            overflow: auto;
+        }
+
+        .disc-title-preview-option {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            align-items: start;
+            gap: 10px;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+        }
+
+        .disc-title-preview-option input {
+            width: 18px;
+            height: 18px;
+            margin: 2px 0 0;
+        }
+
+        .disc-title-preview-option span {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .disc-title-preview-option > div {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
         .disc-mapping-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
             gap: 10px;
+        }
+
+        .disc-mapping-grid[hidden],
+        .disc-omit-extras[hidden] {
+            display: none !important;
+        }
+
+        .disc-omit-extras {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+        }
+
+        .disc-omit-extras input {
+            width: 18px;
+            height: 18px;
+            margin: 0;
+        }
+
+        .disc-omit-extras span {
+            font-size: 13px;
+            font-weight: 650;
         }
 
         .pause-rule-copy {
@@ -1637,7 +1809,7 @@
         <div class="catalog-info">
             <div>
                 <h2 style="margin-bottom:6px">Discs</h2>
-                <div class="muted">Laufwerk, Lesemodus, lokale Nachbearbeitungsqueue und Browser-Benachrichtigungen bei geöffnetem Dashboard.</div>
+                <div class="muted">Laufwerk, Sicherungs-/Transferfortschritt, Aufträge und Verlauf.</div>
             </div>
             <div class="catalog-toolbar">
                 <button type="button" class="action" id="discNotifications">Benachrichtigungen aktivieren</button>
@@ -1650,17 +1822,40 @@
             <div class="muted" id="discDrives"></div>
             <div class="muted" id="discStagingSpace">Staging-Speicher wird geladen ...</div>
         </div>
+        <div class="disc-live-grid" aria-live="polite">
+            <article class="disc-live-card">
+                <div class="disc-live-label">Disc im Laufwerk</div>
+                <strong id="discCurrentMedia">Wird ermittelt ...</strong>
+                <div class="muted" id="discCurrentMediaDetail"></div>
+            </article>
+            <article class="disc-live-card">
+                <div class="disc-live-label">Aktueller Vorgang</div>
+                <strong id="discCurrentOperation">Kein Vorgang aktiv</strong>
+                <div class="queue-progress" role="progressbar" aria-label="Disc-Fortschritt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div class="queue-progress-bar" id="discCurrentProgressBar" style="width:0%"></div>
+                </div>
+                <div class="muted" id="discCurrentProgressText">Wartet auf eine Disc.</div>
+            </article>
+        </div>
         <div class="pause-panel section">
             <h3>Einlesemodus</h3>
-            <div class="muted">Der Modus wird gespeichert, aber die Reader-gesteuerte Ablaufsteuerung fehlt noch. Bereits gestagte, zugeordnete Titel remuxt der Worker verlustfrei nach MKV und überträgt sie; ein speichersparendes Transkodierungsprofil ist noch nicht eingerichtet.</div>
+            <div class="muted">MakeMKV sichert Titel lokal; im Auswahlmodus nur die angehakten. Die Ausgabe wird vollständig und ohne Sprachfilter zum NAS übertragen. Konvertierung bleibt deaktiviert, bis sie separat freigegeben wird.</div>
             <div class="catalog-toolbar" style="margin-top:16px">
                 <select id="discMode" aria-label="Disc-Einlesemodus">
                     <option value="batch">Batch – zuerst mehrere Discs einlesen</option>
                     <option value="quick">Schnell verfügbar – jede Disc vollständig übertragen</option>
+                    <option value="selective">Auswahl – Titel und Größen vor dem Sichern prüfen</option>
                 </select>
                 <button type="button" class="action" id="discModeSave">Modus speichern</button>
             </div>
             <div class="queue-message" id="discMessage" aria-live="polite"></div>
+        </div>
+        <div class="section">
+            <h3>Titelauswahl vor dem Sichern</h3>
+            <div class="muted">Im Auswahlmodus werden zuerst Disc-Titel, Laufzeiten und Größen angezeigt. Nur angehakte Titel werden anschließend mit MakeMKV lokal gesichert.</div>
+            <div class="pause-rules" id="discTitlePreviews">
+                <div class="empty">Disc-Titel werden geladen ...</div>
+            </div>
         </div>
         <div class="section">
             <h3>Disc-Aufträge</h3>
@@ -1668,6 +1863,15 @@
                 <div class="empty">Disc-Aufträge werden geladen ...</div>
             </div>
         </div>
+        <details class="section disc-history" id="discHistorySection">
+            <summary>Abgeschlossene Übertragungen <span class="muted" id="discHistoryCount"></span></summary>
+            <div class="catalog-toolbar">
+                <button type="button" class="action" id="discHistoryClear" disabled>Verlauf leeren</button>
+            </div>
+            <div class="pause-rules" id="discHistory">
+                <div class="empty">Verlauf wird geladen ...</div>
+            </div>
+        </details>
     </section>
 
     <section class="page" id="page-pauses">
@@ -1686,6 +1890,28 @@
             <div class="pause-state-card" id="iptvPauseState">
                 <div class="pause-state-title"><span class="pause-state-indicator"></span><span>IPTV-Anbieterzugriff</span></div>
                 <div class="pause-state-detail" id="iptvPauseDetail">Status wird geladen ...</div>
+            </div>
+        </div>
+        <div class="pause-panel section">
+            <h3>Disc-Laufwerk</h3>
+            <div class="muted">Pausieren verhindert neue automatische Einlesevorgänge. Ein laufender Lesevorgang kann separat gestoppt werden.</div>
+            <div class="catalog-toolbar" style="margin-top:12px">
+                <button type="button" class="action" id="discReadingPause">Disc-Einlesen pausieren</button>
+                <span class="muted" id="discReadingPauseStatus">Status wird geladen ...</span>
+            </div>
+            <div class="catalog-toolbar" style="margin-top:12px">
+                <button type="button" class="action" id="discReadingStop">Disc-Lesevorgang stoppen</button>
+                <span class="muted" id="discReadingStopStatus">Stoppt den aktiven MakeMKV-Lesevorgang und pausiert automatische Einlesevorgänge.</span>
+            </div>
+            <div class="catalog-toolbar" style="margin-top:12px">
+                <button type="button" class="action" id="discReread">Disc erneut gemäß Modus verarbeiten</button>
+                <span class="muted" id="discRereadStatus">Der eingestellte Disc-Modus wird beachtet.</span>
+            </div>
+            <div class="catalog-toolbar" style="margin-top:12px">
+                <button type="button" class="action" id="discMetadataReread">
+                    Disc-Metadaten &amp; Playlist erneut einlesen (ohne Sicherung)
+                </button>
+                <span class="muted" id="discMetadataRereadStatus">Liest Titelgrößen und Playlist-Zuordnung, ohne Mediendateien zu übertragen.</span>
             </div>
         </div>
         <div class="pause-layout">
@@ -1755,6 +1981,25 @@
                     <div class="empty">Pausenregeln werden geladen ...</div>
                 </div>
             </div>
+        </div>
+        <div class="pause-panel section" id="tempCleanupPanel">
+            <h3>Temporäre Dateien</h3>
+            <div class="muted">Temporäre Dateien werden nach dem gewählten Alter automatisch gelöscht. Laufende und noch benötigte Downloads bleiben geschützt. 0 deaktiviert die automatische Bereinigung.</div>
+            <div class="catalog-toolbar" style="margin-top:14px">
+                <label for="tempCleanupHours">Löschen nach (Stunden)</label>
+                <input id="tempCleanupHours" type="number" min="0" max="87600" step="1" value="0" style="max-width:180px">
+                <button type="button" class="action" id="tempCleanupSave">Zeit speichern</button>
+            </div>
+            <div class="catalog-toolbar" style="margin-top:12px">
+                <label for="tempCleanupCategory">Temp-Ordner</label>
+                <select id="tempCleanupCategory">
+                    <option value="movies">Film-Temp-Ordner</option>
+                    <option value="series">Serien-Temp-Ordner</option>
+                    <option value="discs">Disc-Temp-Ordner</option>
+                </select>
+                <button type="button" class="action" id="tempCleanupNow">Jetzt leeren</button>
+            </div>
+            <div class="queue-message" id="tempCleanupMessage" aria-live="polite"></div>
         </div>
     </section>
 
@@ -2971,6 +3216,7 @@ async function toggleSeriesQueue(seriesID, button, messageElement) {
 
 let previousDiscReady = null;
 let discReadyNow = false;
+const discGroupOpenStates = new Map();
 
 function notifyDiscReady() {
     if (!("Notification" in window) || Notification.permission !== "granted") return;
@@ -2990,6 +3236,108 @@ function updateDiscReady(data) {
     if (previousDiscReady === false && ready) notifyDiscReady();
     previousDiscReady = ready;
     discReadyNow = ready;
+}
+
+function updateDiscActivity(data) {
+    const drives = Array.isArray(data.drives) ? data.drives : [];
+    const configuredDrive = String(data.configured_drive || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+    const presentDrive = drives.find(item => item.media_present);
+    const configuredDriveInfo = drives.find(item =>
+        String(item.id || "").trim().replace(/[\\/]+$/, "").toLowerCase() === configuredDrive
+    );
+    const drive = presentDrive || configuredDriveInfo;
+    const currentMedia = document.getElementById("discCurrentMedia");
+    const currentMediaDetail = document.getElementById("discCurrentMediaDetail");
+    const currentOperation = document.getElementById("discCurrentOperation");
+    const progressBar = document.getElementById("discCurrentProgressBar");
+    const progressContainer = progressBar.parentElement;
+    const progressText = document.getElementById("discCurrentProgressText");
+
+    if (drive && drive.media_present) {
+        currentMedia.textContent = drive.volume_name || "Disc ohne Volume-Label";
+        currentMediaDetail.textContent = `${drive.name || drive.id} · Medium eingelegt`;
+    } else {
+        currentMedia.textContent = "Keine Disc eingelegt";
+        currentMediaDetail.textContent = drive
+            ? `${drive.name || drive.id} · Laufwerk leer`
+            : "Kein optisches Laufwerk erkannt.";
+    }
+
+    const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+    const readJobs = Array.isArray(data.read_jobs) ? data.read_jobs : [];
+    const titlePreviews = Array.isArray(data.title_previews) ? data.title_previews : [];
+    const activeTransfer = jobs.find(job => job.status === "active");
+    const readJob = readJobs.find(job => {
+        const jobDrive = String(job.drive_id || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+        return job.status === "reading" && (!configuredDrive || jobDrive === configuredDrive);
+    });
+    const stoppedRead = readJobs.find(job => {
+        const jobDrive = String(job.drive_id || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+        return job.status === "failed" && job.phase === "stopped" &&
+            (!configuredDrive || jobDrive === configuredDrive);
+    });
+    let bytes = 0;
+    let total = 0;
+    if (activeTransfer) {
+        const isTransferring = activeTransfer.phase === "transfer";
+        currentOperation.textContent = isTransferring
+            ? `Übertrage: ${activeTransfer.title || "Disc-Titel"}`
+            : `Bereite vor: ${activeTransfer.title || "Disc-Titel"}`;
+        bytes = activeTransfer.progress_bytes;
+        total = activeTransfer.total_bytes;
+        progressText.textContent = isTransferring
+            ? total > 0
+                ? `${formatDiscBytes(bytes)} von ${formatDiscBytes(total)} werden zum NAS übertragen.`
+                : "Übertragung zum NAS läuft."
+            : "Der nächste Titel wird für den NAS-Transfer vorbereitet.";
+    } else if (readJob) {
+        const inspecting = readJob.phase === "inspect";
+        currentOperation.textContent = inspecting
+            ? `Analysiere Disc: ${readJob.volume_name || currentMedia.textContent}`
+            : `Sichere lokal: ${readJob.volume_name || currentMedia.textContent}`;
+        bytes = readJob.progress_bytes;
+        total = readJob.total_bytes;
+        progressText.textContent = inspecting
+            ? "MakeMKV liest Disc-Metadaten."
+            : total > 0
+            ? `${formatDiscBytes(bytes)} von ${formatDiscBytes(total)} werden lokal gesichert.`
+            : "MakeMKV sichert die Disc lokal.";
+    } else if (stoppedRead) {
+        currentOperation.textContent = `Disc-Lesevorgang gestoppt: ${stoppedRead.volume_name || currentMedia.textContent}`;
+        bytes = stoppedRead.progress_bytes;
+        total = stoppedRead.total_bytes;
+        progressText.textContent = "Lesevorgang beendet; automatisches Einlesen ist pausiert.";
+    } else {
+        const preview = titlePreviews.find(item => {
+            const previewDrive = String(item.drive_id || "").trim().replace(/[\\/]+$/, "").toLowerCase();
+            return !configuredDrive || previewDrive === configuredDrive;
+        });
+        const nextJob = jobs.find(job => job.status === "pending" && job.phase === "staged");
+        if (preview && preview.status !== "reading") {
+            const selectedCount = Array.isArray(preview.selected_ids) ? preview.selected_ids.length : 0;
+            const titleCount = Array.isArray(preview.titles) ? preview.titles.length : 0;
+            currentOperation.textContent = preview.status === "selected"
+                ? `Titelauswahl bereit: ${preview.volume_name || "Disc"}`
+                : `Disc-Titel geprüft: ${preview.volume_name || "Disc"}`;
+            progressText.textContent = preview.status === "selected"
+                ? `${selectedCount} von ${titleCount} Titeln ausgewählt; Sicherung startet, sobald die Disc verfügbar ist.`
+                : `${titleCount} Titel mit Laufzeiten und Größen geprüft; bitte auswählen, was gesichert werden soll.`;
+        } else if (nextJob) {
+            currentOperation.textContent = `Wartet auf Zuordnung: ${nextJob.title || "Disc-Titel"}`;
+            progressText.textContent = "Die lokale Sicherung ist bereit; Zuordnung oder NAS-Übertragung steht noch aus.";
+        } else if (drive && drive.media_present) {
+            currentOperation.textContent = data.configured
+                ? "Disc erkannt; Sicherung startet automatisch."
+                : "Disc erkannt; Disc-Verarbeitung ist deaktiviert.";
+            progressText.textContent = "Noch kein aktiver Sicherungs- oder Transferfortschritt.";
+        } else {
+            currentOperation.textContent = "Kein Vorgang aktiv";
+            progressText.textContent = "Wartet auf eine Disc.";
+        }
+    }
+    const percent = total > 0 ? Math.max(0, Math.min(100, Math.round(bytes / total * 100))) : 0;
+    progressBar.style.width = `${percent}%`;
+    progressContainer.setAttribute("aria-valuenow", String(percent));
 }
 
 async function enableDiscNotifications() {
@@ -3019,11 +3367,50 @@ async function loadDiscs(force = false) {
     const state = document.getElementById("discReaderState");
     const message = document.getElementById("discReaderMessage");
     const drivesList = document.getElementById("discDrives");
+    const previewsList = document.getElementById("discTitlePreviews");
     const jobsList = document.getElementById("discJobs");
+    const historyList = document.getElementById("discHistory");
+    const historyCount = document.getElementById("discHistoryCount");
+    const historyClear = document.getElementById("discHistoryClear");
     try {
         const data = await api("/api/discs");
         updateDiscReady(data);
+        updateDiscActivity(data);
         document.getElementById("discMode").value = data.mode;
+        const discPauseButton = document.getElementById("discReadingPause");
+        const discStopButton = document.getElementById("discReadingStop");
+        discPauseButton.dataset.paused = String(data.reading_paused === true);
+        discPauseButton.dataset.configured = String(data.configured === true);
+        discPauseButton.textContent = data.reading_paused ? "Disc-Einlesen fortsetzen" : "Disc-Einlesen pausieren";
+        discPauseButton.disabled = !data.configured;
+        document.getElementById("discReadingPauseStatus").textContent = data.reading_paused
+            ? "Automatisches Einlesen ist pausiert."
+            : "Automatisches Einlesen ist aktiv.";
+        const rereadButton = document.getElementById("discReread");
+        const rereadStatus = document.getElementById("discRereadStatus");
+        const metadataRereadButton = document.getElementById("discMetadataReread");
+        const metadataRereadStatus = document.getElementById("discMetadataRereadStatus");
+        const configuredDrive = String(data.configured_drive || "").replace(/[\\/]+$/, "");
+        const selectedDrive = (Array.isArray(data.drives) ? data.drives : []).find(drive =>
+            String(drive.id || "").replace(/[\\/]+$/, "").toLowerCase() === configuredDrive.toLowerCase());
+        const readInProgress = (Array.isArray(data.read_jobs) ? data.read_jobs : []).some(job =>
+            String(job.drive_id || "").toLowerCase() === configuredDrive.toLowerCase() && job.status === "reading");
+        discStopButton.disabled = !data.configured || !readInProgress && !data.reread_queued;
+        document.getElementById("discReadingStopStatus").textContent = readInProgress
+            ? "Stoppt den laufenden MakeMKV-Lesevorgang und hält weitere automatische Reads an."
+            : data.reread_queued
+                ? "Bricht den angeforderten Disc-Leseauftrag ab."
+                : "Kein aktiver Disc-Lesevorgang.";
+        const canRequestReread = data.configured && data.reader_available &&
+            selectedDrive && selectedDrive.media_present && !readInProgress && !data.reread_queued;
+        rereadButton.disabled = !canRequestReread;
+        metadataRereadButton.disabled = !canRequestReread;
+        rereadStatus.textContent = data.reread_queued
+            ? "Ein Disc-Leseauftrag ist angefordert oder läuft."
+            : "Bei „Auswahl“ werden nur Metadaten geladen; keine Titelfiles werden gesichert.";
+        metadataRereadStatus.textContent = data.reread_queued
+            ? "Ein Disc-Leseauftrag ist angefordert oder läuft."
+            : "Liest Titelgrößen und Playlist-Zuordnung, ohne Mediendateien zu sichern.";
         const stagingSpace = document.getElementById("discStagingSpace");
         if (data.staging_space) {
             stagingSpace.textContent = `Staging-Speicher: ${formatDiscStorageBytes(data.staging_space.free_bytes)} frei von ${formatDiscStorageBytes(data.staging_space.total_bytes)}.`;
@@ -3043,19 +3430,52 @@ async function loadDiscs(force = false) {
             line.textContent = `${drive.name || drive.id}${label} · ${drive.media_present ? "Medium eingelegt" : "Laufwerk leer"}`;
             drivesList.appendChild(line);
         }
+        if (force || (previewsList.dataset.dirty !== "true" && !previewsList.contains(document.activeElement))) {
+            previewsList.replaceChildren();
+            previewsList.dataset.dirty = "false";
+            const previews = Array.isArray(data.title_previews) ? data.title_previews : [];
+            if (previews.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "empty";
+                empty.textContent = "Keine Disc-Titelauswahl ausstehend.";
+                previewsList.appendChild(empty);
+            } else {
+                for (const preview of previews) {
+                    previewsList.appendChild(renderDiscTitlePreview(preview));
+                }
+            }
+        }
         const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        const openJobs = jobs.filter(job => job.status !== "completed");
+        const historyJobs = jobs.filter(job => job.status === "completed");
         if (force || (jobsList.dataset.dirty !== "true" && !jobsList.contains(document.activeElement))) {
             jobsList.replaceChildren();
             jobsList.dataset.dirty = "false";
-            if (jobs.length === 0) {
+            if (openJobs.length === 0) {
                 const empty = document.createElement("div");
                 empty.className = "empty";
                 empty.textContent = "Noch keine lokal gestagten Disc-Aufträge.";
                 jobsList.appendChild(empty);
-                return;
+            } else {
+                for (const group of groupDiscJobs(openJobs)) {
+                    jobsList.appendChild(renderDiscGroup(group, data.episode_match_configured, jobs));
+                }
             }
-            for (const job of jobs) {
-                jobsList.appendChild(renderDiscJob(job));
+        }
+        historyCount.textContent = `(${historyJobs.length})`;
+        historyClear.disabled = historyJobs.length === 0;
+        if (force || (historyList.dataset.dirty !== "true" && !historyList.contains(document.activeElement))) {
+            historyList.replaceChildren();
+            historyList.dataset.dirty = "false";
+            if (historyJobs.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "empty";
+                empty.textContent = "Noch keine abgeschlossenen Übertragungen.";
+                historyList.appendChild(empty);
+            } else {
+                for (const group of groupDiscJobs(historyJobs)) {
+                    historyList.appendChild(renderDiscHistoryGroup(group, jobs));
+                }
             }
         }
     } catch (error) {
@@ -3073,6 +3493,267 @@ function formatDiscStorageBytes(bytes) {
     return gibibytes >= 1
         ? `${gibibytes.toFixed(1)} GB`
         : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDiscDuration(seconds) {
+    const total = Math.max(0, Number(seconds) || 0);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    return hours > 0 ? `${hours} Std. ${minutes} Min.` : `${minutes} Min.`;
+}
+
+function discTitleRecognition(preview, title) {
+    const stagedFile = String(title.staged_file || "").split(/[\\/]/).pop().toLowerCase();
+    const recognition = preview.recognition && typeof preview.recognition === "object"
+        ? preview.recognition
+        : {};
+    for (const [filename, match] of Object.entries(recognition)) {
+        if (String(filename).split(/[\\/]/).pop().toLowerCase() === stagedFile) return match;
+    }
+    return null;
+}
+
+function formatDiscTitleRecognition(match) {
+    if (!match || (!match.title && !match.series_title)) return "DiscDB: keine Zuordnung";
+    const title = match.title || match.series_title;
+    let label = title;
+    if (match.item_type === "episode") {
+        const series = match.series_title || title;
+        const episode = `S${String(match.season_number || 0).padStart(2, "0")}E${String(match.episode_number || 0).padStart(2, "0")}`;
+        label = `${series} ${episode}${title !== series ? ` — ${title}` : ""}`;
+    } else if (match.year) {
+        label += ` (${match.year})`;
+    }
+    if (match.item_type === "extra") {
+        const category = validDiscExtraCategory(match.extra_category)
+            ? match.extra_category
+            : inferredDiscExtraCategory(title);
+        const categoryLabel = discExtraCategoryOptions.find(option => option.value === category)?.label;
+        label += ` · Extra: ${categoryLabel || "Other"}`;
+    } else if (match.item_type && match.item_type !== "movie" && match.item_type !== "episode") {
+        label += ` · ${match.item_type}`;
+    }
+    if (match.confidence) label += ` · ${match.confidence}`;
+    return `DiscDB: ${label}`;
+}
+
+function renderDiscTitlePreview(preview) {
+    const card = document.createElement("article");
+    card.className = "disc-title-preview-card";
+    const heading = document.createElement("strong");
+    heading.textContent = preview.volume_name || preview.disc_key || "Disc";
+    card.appendChild(heading);
+
+    const detail = document.createElement("div");
+    detail.className = "muted";
+    const titles = Array.isArray(preview.titles) ? preview.titles : [];
+    detail.textContent = `${titles.length} Titel · ${preview.media_type || "Medium unbekannt"} · ${
+        preview.status === "reading" ? "MakeMKV sichert die ausgewählten Titel" :
+        preview.status === "selected" ? "Auswahl gespeichert, Sicherung ausstehend" :
+        preview.metadata_only ? "Metadaten und Playlist aktualisiert · Titel für Sicherung auswählen" :
+        "Auswahl erforderlich"
+    }`;
+    card.appendChild(detail);
+
+    if (preview.last_error) {
+        const error = document.createElement("div");
+        error.className = "queue-message error";
+        error.textContent = `Letzter Versuch fehlgeschlagen: ${preview.last_error}`;
+        card.appendChild(error);
+    }
+
+    if (preview.status === "reading") return card;
+
+    const form = document.createElement("form");
+    const list = document.createElement("div");
+    list.className = "disc-title-preview-list";
+    const selectedIDs = new Set(Array.isArray(preview.selected_ids) ? preview.selected_ids : []);
+    const hasSavedSelection = selectedIDs.size > 0;
+    for (const title of titles) {
+        const label = document.createElement("label");
+        label.className = "disc-title-preview-option";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.value = String(title.id);
+        checkbox.checked = hasSavedSelection ? selectedIDs.has(String(title.id)) : true;
+        const text = document.createElement("div");
+        const titleName = title.name || `Titel ${title.id}`;
+        const titleDetail = document.createElement("div");
+        titleDetail.textContent = `${titleName} · ${formatDiscDuration(title.duration_seconds)} · ${formatDiscStorageBytes(title.size_bytes)}`;
+        const recognition = document.createElement("div");
+        recognition.className = "muted";
+        recognition.textContent = formatDiscTitleRecognition(discTitleRecognition(preview, title));
+        text.append(titleDetail, recognition);
+        label.append(checkbox, text);
+        list.appendChild(label);
+    }
+    form.appendChild(list);
+    const actions = document.createElement("div");
+    actions.className = "catalog-toolbar";
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "action";
+    submit.textContent = "Auswahl speichern und sichern";
+    actions.appendChild(submit);
+    form.appendChild(actions);
+    form.addEventListener("change", () => {
+        document.getElementById("discTitlePreviews").dataset.dirty = "true";
+    });
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const titleIDs = Array.from(form.querySelectorAll('input[type="checkbox"]:checked'))
+            .map(input => input.value);
+        submit.disabled = true;
+        try {
+            const response = await fetch("/api/discs/title-selection", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({disc_key: preview.disc_key, title_ids: titleIDs}),
+            });
+            if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+            document.getElementById("discMessage").textContent =
+                "Titelauswahl gespeichert. MakeMKV sichert nur die ausgewählten Titel.";
+            document.getElementById("discMessage").className = "queue-message success";
+            document.getElementById("discTitlePreviews").dataset.dirty = "false";
+            await loadDiscs(true);
+        } catch (error) {
+            document.getElementById("discMessage").textContent = `Titelauswahl konnte nicht gespeichert werden: ${error.message}`;
+            document.getElementById("discMessage").className = "queue-message error";
+        } finally {
+            submit.disabled = false;
+        }
+    });
+    card.appendChild(form);
+    return card;
+}
+
+function renderDiscHistoryItem(job) {
+    const row = document.createElement("article");
+    row.className = "disc-job-card";
+    const title = document.createElement("strong");
+    title.textContent = job.title || "Disc-Titel";
+    const filename = document.createElement("div");
+    filename.className = "muted";
+    filename.textContent = job.source_filename
+        ? `Übertragene Datei: ${job.source_filename}`
+        : "Dateiname nicht verfügbar";
+    if (job.destination_filename) {
+        filename.textContent += ` → ${job.destination_filename}`;
+    }
+    const detail = document.createElement("div");
+    detail.className = "muted";
+    const completedAt = job.updated_at
+        ? new Date(job.updated_at * 1000).toLocaleString()
+        : "Zeitpunkt unbekannt";
+    detail.textContent = `${job.media_type} · ${formatDiscBytes(job.total_bytes)} · abgeschlossen ${completedAt}`;
+    row.append(title, filename, detail);
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "secondary";
+    deleteButton.textContent = "Verlaufseintrag löschen";
+    deleteButton.addEventListener("click", () => deleteDiscHistoryJob(job, deleteButton));
+    row.appendChild(deleteButton);
+    return row;
+}
+
+function renderDiscHistoryGroup(jobs, allJobs) {
+    const group = createDiscGroup(jobs, "history", false);
+    const summary = document.createElement("summary");
+    const heading = document.createElement("strong");
+    heading.textContent = jobs.find(job => job.disc_name)?.disc_name ||
+        `Disc ${jobs[0].disc_key || jobs[0].id}`;
+    const detail = document.createElement("div");
+    detail.className = "muted";
+    detail.textContent = `${jobs[0].media_type} · ${jobs.length} übertragene Datei(en)`;
+    summary.append(heading, detail);
+    group.appendChild(summary);
+    for (const job of jobs) group.appendChild(renderDiscHistoryItem(job));
+
+    const mappingJobs = groupDiscJobs(allJobs.filter(job =>
+        job.disc_key === jobs[0].disc_key &&
+        (job.status === "completed" || job.manifest_reassignable)
+    ))[0] || [];
+    if (mappingJobs.length > 0 && mappingJobs.every(job => job.manifest_available)) {
+        const reread = document.createElement("button");
+        reread.type = "button";
+        reread.className = "action";
+        reread.textContent = "Erneut einlesen & zuordnen";
+        reread.addEventListener("click", () => rereadTransferredDisc(group, mappingJobs, reread));
+        group.appendChild(reread);
+    } else {
+        const note = document.createElement("div");
+        note.className = "muted";
+        note.textContent = "Kein Disc-Manifest verfügbar; diese Übertragung kann nicht erneut zugeordnet werden.";
+        group.appendChild(note);
+    }
+    return group;
+}
+
+async function rereadTransferredDisc(group, jobs, button, dirtyListId = "discHistory") {
+    const dirtyList = document.getElementById(dirtyListId);
+    const message = document.getElementById("discMessage");
+    button.disabled = true;
+    dirtyList.dataset.dirty = "true";
+    try {
+        const response = await fetch("/api/discs/transferred/re-read", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({disc_key: jobs[0].disc_key}),
+        });
+        const body = await response.text();
+        if (!response.ok) throw new Error(body || `HTTP ${response.status}`);
+        const manifest = JSON.parse(body);
+        const files = new Map((manifest.files || []).map(file => [Number(file.job_id), file]));
+        const mappingJobs = jobs.map(job => {
+            const file = files.get(Number(job.id));
+            if (!file) throw new Error(`Manifest-Eintrag für Datei ${job.id} fehlt.`);
+            return {...job, source_filename: file.staged_filename || file.original_filename || job.source_filename};
+        });
+        const summary = document.createElement("div");
+        summary.className = "disc-file-list";
+        const metadata = document.createElement("div");
+        metadata.className = "muted";
+        metadata.textContent = [
+            manifest.volume_name || "Disc ohne Namen",
+            manifest.media_type || "Medium unbekannt",
+            manifest.read_at ? `gelesen ${new Date(manifest.read_at).toLocaleString()}` : "",
+        ].filter(Boolean).join(" · ");
+        summary.appendChild(metadata);
+        for (const file of manifest.files || []) {
+            const line = document.createElement("div");
+            line.className = "muted";
+            line.textContent = `${file.original_filename || file.staged_filename || "Datei"}${
+                file.original_title ? ` · ${file.original_title}` : ""
+            } → ${file.current_location}`;
+            summary.appendChild(line);
+        }
+        group.appendChild(summary);
+        const form = renderDiscGroupForm(mappingJobs, false, {
+            transferred: true,
+            dirtyListId,
+        });
+        group.appendChild(form);
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "secondary";
+        cancel.textContent = "Abbrechen";
+        cancel.addEventListener("click", () => {
+            summary.remove();
+            form.remove();
+            cancel.remove();
+            button.hidden = false;
+            dirtyList.dataset.dirty = "false";
+        });
+        group.appendChild(cancel);
+        button.hidden = true;
+        form.scrollIntoView({block: "nearest"});
+    } catch (error) {
+        message.textContent = `Disc-Manifest konnte nicht erneut eingelesen werden: ${error.message}`;
+        message.className = "queue-message error";
+        dirtyList.dataset.dirty = "false";
+    } finally {
+        button.disabled = false;
+    }
 }
 
 function createDiscField(labelText, name, type, value, options = [], idPrefix = "disc") {
@@ -3105,15 +3786,103 @@ function createDiscField(labelText, name, type, value, options = [], idPrefix = 
     return wrapper;
 }
 
-function renderDiscJob(job) {
-    const row = document.createElement("article");
-    row.className = "disc-job-card";
-    const title = document.createElement("strong");
-    title.textContent = job.title || "Titel muss zugeordnet werden";
+function groupDiscJobs(jobs) {
+    const groups = new Map();
+    for (const job of jobs) {
+        const key = job.disc_key || `job-${job.id}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(job);
+    }
+    return Array.from(groups.values()).map(group => {
+        const allHaveTitleIndices = group.every(job => discMakeMKVTitleIndex(job.source_filename) !== null);
+        return group.sort((left, right) => {
+            const leftIndex = discMakeMKVTitleIndex(left.source_filename);
+            const rightIndex = discMakeMKVTitleIndex(right.source_filename);
+            if (allHaveTitleIndices && leftIndex !== rightIndex) return leftIndex - rightIndex;
+            return (left.source_filename || "").localeCompare(
+                right.source_filename || "", undefined, {numeric: true, sensitivity: "base"}
+            ) || left.id - right.id;
+        });
+    });
+}
+
+function createDiscGroup(jobs, listName, defaultOpen) {
+    const group = document.createElement("details");
+    group.className = "disc-group-card";
+    const key = `${listName}:${jobs[0].disc_key || jobs[0].id}`;
+    group.open = discGroupOpenStates.has(key) ? discGroupOpenStates.get(key) : defaultOpen;
+    group.addEventListener("toggle", () => discGroupOpenStates.set(key, group.open));
+    return group;
+}
+
+function renderDiscGroup(jobs, episodeMatchConfigured, allJobs) {
+    const group = createDiscGroup(jobs, "active", true);
+    const summary = document.createElement("summary");
+    const heading = document.createElement("strong");
+    heading.textContent = jobs.find(job => job.disc_name)?.disc_name ||
+        `Disc ${jobs[0].disc_key || jobs[0].id}`;
     const detail = document.createElement("div");
     detail.className = "muted";
-    detail.textContent = `${job.media_type} · ${job.item_type} · ${job.phase} · ${job.status}`;
-    row.append(title, detail);
+    detail.textContent = `${jobs[0].media_type} · ${jobs.length} Datei(en)`;
+    summary.append(heading, detail);
+    group.appendChild(summary);
+    for (const job of jobs) {
+        const recognition = job.recognition;
+        if (!recognition || (!recognition.warnings?.length && !recognition.evidence?.length)) continue;
+        const note = document.createElement("div");
+        note.className = "muted";
+        const confidence = recognition.confidence || "low";
+        const methods = Array.isArray(recognition.methods) ? recognition.methods.join(", ") : "";
+        const evidence = Array.isArray(recognition.evidence) ? recognition.evidence.join(" · ") : "";
+        const warnings = Array.isArray(recognition.warnings) ? recognition.warnings.join(" · ") : "";
+        note.textContent = [
+            `${job.source_filename || "Datei"}: Erkennung ${confidence}`,
+            methods ? `Verfahren: ${methods}` : "",
+            evidence,
+            warnings,
+        ].filter(Boolean).join(" · ");
+        group.appendChild(note);
+    }
+
+    const editable = jobs.filter(job => job.status === "pending" && job.phase === "staged");
+    if (editable.length > 0) {
+        group.appendChild(renderDiscGroupForm(editable, episodeMatchConfigured));
+    }
+    for (const job of jobs) {
+        if (job.status === "pending" && job.phase === "staged") continue;
+        group.appendChild(renderDiscJobStatus(job));
+    }
+    const failedReassignments = jobs.filter(job => job.status === "failed" && job.manifest_reassignable);
+    const hasCompletedHistory = allJobs.some(job =>
+        job.disc_key === jobs[0].disc_key && job.status === "completed"
+    );
+    if (failedReassignments.length > 0 && !hasCompletedHistory) {
+        const reread = document.createElement("button");
+        reread.type = "button";
+        reread.className = "action";
+        reread.textContent = "Fehlgeschlagene Zuordnung korrigieren";
+        reread.addEventListener("click", () =>
+            rereadTransferredDisc(group, failedReassignments, reread, "discJobs"));
+        group.appendChild(reread);
+    }
+    return group;
+}
+
+function renderDiscJobStatus(job) {
+    const row = document.createElement("div");
+    row.className = "disc-job-card";
+    const title = document.createElement("strong");
+    title.textContent = job.title || "Titel nicht angegeben";
+    const filename = document.createElement("div");
+    filename.className = "muted";
+    filename.textContent = job.source_filename
+        ? `Datei: ${job.source_filename}`
+        : "Dateiname nicht verfügbar";
+    if (job.destination_filename) filename.textContent += ` → ${job.destination_filename}`;
+    const detail = document.createElement("div");
+    detail.className = "muted";
+    detail.textContent = `${job.item_type} · ${job.phase} · ${job.status}`;
+    row.append(title, filename, detail);
     if (job.status === "active" && job.total_bytes > 0) {
         const progress = document.createElement("div");
         progress.className = "queue-progress";
@@ -3132,88 +3901,6 @@ function renderDiscJob(job) {
         error.textContent = job.last_error;
         row.appendChild(error);
     }
-
-    if (job.status === "pending" && job.phase === "staged") {
-        const form = document.createElement("form");
-        form.className = "disc-mapping-grid";
-        const field = (...args) => createDiscField(...args, `disc-job-${job.id}`);
-        form.append(
-            field("Inhaltstyp", "item_type", "select", job.item_type, [
-                {value: "", label: "Typ auswählen"},
-                {value: "movie", label: "Film"},
-                {value: "episode", label: "Serienepisode"},
-                {value: "extra", label: "Extra"},
-            ]),
-            field("Titel / Extra-Name", "title", "text", job.title),
-            field("Jahr", "year", "number", job.year || ""),
-            field("Übergeordneter Film", "parent_title", "text", job.parent_title),
-            field("Serientitel", "series_title", "text", job.series_title),
-            field("Staffelnummer", "season_number", "number", job.season_number),
-            field("Episodennummer (optional für Extra)", "episode_number", "number", job.episode_number),
-            field("Extra-Ziel", "extra_scope", "select", job.extra_scope || "movie", [
-                {value: "movie", label: "Film"},
-                {value: "series", label: "Serie"},
-            ]),
-            field("Extra-Kategorie", "extra_category", "select", job.extra_category || "featurette", [
-                {value: "behindthescenes", label: "Behind the Scenes"},
-                {value: "deleted", label: "Deleted Scenes"},
-                {value: "featurette", label: "Featurette"},
-                {value: "interview", label: "Interview"},
-                {value: "scene", label: "Scene"},
-                {value: "short", label: "Short"},
-                {value: "trailer", label: "Trailer"},
-                {value: "other", label: "Other"},
-            ])
-        );
-        const updateVisibility = () => {
-            const type = form.elements.item_type.value;
-            const scope = form.elements.extra_scope.value;
-            form.querySelector('[data-field="year"]').hidden = type !== "movie" && !(type === "extra" && scope === "movie");
-            form.querySelector('[data-field="parent_title"]').hidden = type !== "extra" || scope !== "movie";
-            form.querySelector('[data-field="series_title"]').hidden = type !== "episode" && !(type === "extra" && scope === "series");
-            form.querySelector('[data-field="season_number"]').hidden = type !== "episode" && !(type === "extra" && scope === "series");
-            form.querySelector('[data-field="episode_number"]').hidden = type !== "episode" && !(type === "extra" && scope === "series");
-            form.querySelector('[data-field="extra_scope"]').hidden = type !== "extra";
-            form.querySelector('[data-field="extra_category"]').hidden = type !== "extra";
-        };
-        form.elements.item_type.addEventListener("change", updateVisibility);
-        form.elements.extra_scope.addEventListener("change", updateVisibility);
-        form.addEventListener("input", () => {
-            document.getElementById("discJobs").dataset.dirty = "true";
-        });
-        form.addEventListener("change", () => {
-            document.getElementById("discJobs").dataset.dirty = "true";
-        });
-        updateVisibility();
-
-        const save = document.createElement("button");
-        save.type = "submit";
-        save.className = "action";
-        save.textContent = "Zuordnung speichern";
-        form.appendChild(save);
-        form.addEventListener("submit", async event => {
-            event.preventDefault();
-            const value = name => form.elements[name].value;
-            const itemType = value("item_type");
-            const extraScope = value("extra_scope");
-            const usesSeries = itemType === "episode" || (itemType === "extra" && extraScope === "series");
-            const usesMovie = itemType === "movie" || (itemType === "extra" && extraScope === "movie");
-            const payload = {
-                item_type: itemType,
-                title: value("title").trim(),
-                year: usesMovie ? Number(value("year") || 0) : 0,
-                parent_title: itemType === "extra" && extraScope === "movie" ? value("parent_title").trim() : "",
-                series_title: usesSeries ? value("series_title").trim() : "",
-                season_number: usesSeries ? Number(value("season_number") || 0) : 0,
-                episode_number: usesSeries ? Number(value("episode_number") || 0) : 0,
-                extra_scope: itemType === "extra" ? extraScope : "",
-                extra_category: itemType === "extra" ? value("extra_category") : "",
-            };
-            await runDiscJobAction(job.id, "mapping", payload);
-        });
-        row.appendChild(form);
-    }
-
     const actions = document.createElement("div");
     actions.className = "queue-job-actions";
     if (job.status === "pending" || job.status === "active") {
@@ -3223,6 +3910,574 @@ function renderDiscJob(job) {
     }
     if (actions.childElementCount > 0) row.appendChild(actions);
     return row;
+}
+
+function discMakeMKVTitleIndex(filename) {
+    const stem = (filename || "").replace(/\.[^.]+$/, "");
+    const match = stem.match(/_t(\d+)$/i);
+    return match ? Number(match[1]) : null;
+}
+
+function discFilenameEpisodeNumber(filename) {
+    const stem = (filename || "").replace(/\.[^.]+$/, "");
+    const seasonEpisode = stem.match(/(?:^|[ ._-])s\d{1,3}e(\d{1,4})(?:$|[ ._-])/i);
+    if (seasonEpisode) return Number(seasonEpisode[1]);
+    const labeled = stem.match(/(?:^|[ ._-])(?:episode|ep)[ ._-]*(\d{1,4})(?:$|[ ._-])/i);
+    if (labeled) return Number(labeled[1]);
+    return null;
+}
+
+function discFilenameSeasonNumber(filename) {
+    const stem = (filename || "").replace(/\.[^.]+$/, "");
+    const match = stem.match(/(?:^|[ ._-])s(\d{1,3})e\d{1,4}(?:$|[ ._-])/i);
+    return match ? Number(match[1]) : null;
+}
+
+function automaticDiscSeasonNumber(jobs, recognitionFor) {
+    const recognized = jobs.map(job => {
+        const recognition = recognitionFor(job);
+        return recognition?.confidence === "high" && recognition?.item_type === "episode"
+            ? Number(recognition.season_number)
+            : null;
+    });
+    const seasons = recognized.every(Number.isSafeInteger)
+        ? recognized
+        : jobs.map(job => discFilenameSeasonNumber(job.source_filename));
+    if (!seasons.every(Number.isSafeInteger) || new Set(seasons).size !== 1) return "";
+    return seasons[0];
+}
+
+const discExtraCategoryOptions = [
+    {value: "behindthescenes", label: "Behind the Scenes"},
+    {value: "deleted", label: "Deleted Scenes"},
+    {value: "featurette", label: "Featurette"},
+    {value: "interview", label: "Interview"},
+    {value: "scene", label: "Scene"},
+    {value: "short", label: "Short"},
+    {value: "trailer", label: "Trailer"},
+    {value: "other", label: "Other"},
+];
+
+function inferredDiscExtraCategory(title) {
+    const name = (title || "").toLowerCase();
+    if (name.includes("trailer")) return "trailer";
+    if (name.includes("deleted")) return "deleted";
+    if (name.includes("interview")) return "interview";
+    if (name.includes("music video")) return "other";
+    if (name.includes("behind the scenes") || name.includes("making of") ||
+        name.includes("filming")) return "behindthescenes";
+    if (name.includes("scene")) return "scene";
+    if (name.includes("short")) return "short";
+    return "featurette";
+}
+
+function validDiscExtraCategory(category) {
+    return discExtraCategoryOptions.some(option => option.value === category);
+}
+
+function renderDiscGroupForm(jobs, episodeMatchConfigured, options = {}) {
+    const transferred = options.transferred === true;
+    const form = document.createElement("form");
+    form.className = "disc-mapping-grid";
+    const prefix = `disc-group-${jobs[0].id}`;
+    const field = (...args) => createDiscField(...args, prefix);
+    const recognitionFor = job =>
+        job.recognition && typeof job.recognition === "object" ? job.recognition : null;
+    const recognizedSeries = jobs.some(job =>
+        recognitionFor(job)?.confidence === "high" && recognitionFor(job)?.item_type === "episode"
+    ) && jobs.every(job => {
+        const recognition = recognitionFor(job);
+        return job.excluded || recognition?.confidence === "high" &&
+            (recognition.item_type === "episode" ||
+                recognition.item_type === "extra" && recognition.extra_scope === "series");
+    });
+    const recognizedMovie = jobs.some(job =>
+        recognitionFor(job)?.confidence === "high" && recognitionFor(job)?.item_type === "movie"
+    ) && jobs.every(job => {
+        const recognition = recognitionFor(job);
+        return job.excluded || recognition?.confidence === "high" &&
+            (recognition.item_type === "movie" ||
+                recognition.item_type === "extra" && recognition.extra_scope === "movie");
+    });
+    const existingMovie = jobs.find(job => job.item_type === "movie");
+    const existingType = jobs.every(job => job.excluded) ? "exclude" :
+        jobs.some(job => job.item_type === "episode") &&
+        jobs.every(job => job.excluded || job.item_type === "episode" ||
+            job.item_type === "extra" && job.extra_scope === "series") ? "episode" :
+        jobs.some(job => job.item_type === "movie") &&
+            jobs.every(job => job.excluded || job.item_type === "movie" ||
+                job.item_type === "extra" && job.extra_scope === "movie") ? "movie" :
+        jobs.every(job => job.item_type === "movie") ? "movie" :
+        recognizedSeries ? "episode" :
+        recognizedMovie ? "movie" : "";
+    const typeOptions = [
+        {value: "", label: "Typ auswählen"},
+        {value: "movie", label: "Film"},
+        {value: "episode", label: "Serienepisode"},
+    ];
+    if (!transferred) typeOptions.push({value: "exclude", label: "Nicht übertragen (gesamte Disc)"});
+    const itemType = field("Inhalt der Disc", "item_type", "select", existingType, typeOptions);
+    const existingMovieExtras = existingMovie
+        ? jobs.filter(job => job.id !== existingMovie.id)
+        : [];
+    const identifiedSeriesExtras = jobs.filter(job => {
+        const recognition = recognitionFor(job);
+        return job.item_type === "extra" && job.extra_scope === "series" ||
+            job.excluded && recognition?.item_type === "extra" &&
+                recognition.extra_scope === "series";
+    });
+    const omitExtrasInitially = existingType === "movie" &&
+        existingMovieExtras.length > 0 && existingMovieExtras.every(job => job.excluded) ||
+        existingType === "episode" && identifiedSeriesExtras.length > 0 &&
+            identifiedSeriesExtras.every(job => job.excluded);
+    const omitExtrasControl = document.createElement("label");
+    omitExtrasControl.className = "disc-omit-extras";
+    const omitExtras = document.createElement("input");
+    omitExtras.type = "checkbox";
+    omitExtras.name = "omit_extras";
+    omitExtras.checked = omitExtrasInitially;
+    const omitExtrasText = document.createElement("span");
+    omitExtrasText.textContent = "Extras nicht übertragen";
+    omitExtrasControl.append(omitExtras, omitExtrasText);
+    omitExtrasControl.hidden = transferred;
+    const movieFields = document.createElement("div");
+    movieFields.className = "disc-mapping-grid";
+    movieFields.dataset.mappingType = "movie";
+    const identifiedMovie = jobs.find(job => recognitionFor(job)?.item_type === "movie");
+    const movieTitle = field(
+        "Filmtitel", "title", "text",
+        existingMovie?.title || recognitionFor(identifiedMovie || {})?.title || ""
+    );
+    const movieYear = field(
+        "Jahr", "year", "number",
+        existingMovie?.year || recognitionFor(identifiedMovie || {})?.year || ""
+    );
+    const existingPrimary = jobs.find(job => job.item_type === "movie") ||
+        jobs.find(job => recognitionFor(job)?.confidence === "high" &&
+            recognitionFor(job)?.item_type === "movie") || jobs[0];
+    const primaryField = field("Hauptfilmdatei", "primary_job_id", "select", String(existingPrimary.id),
+        jobs.map(job => ({
+            value: String(job.id),
+            label: job.source_filename || `Datei ${job.id}`,
+        })));
+    const primary = primaryField.querySelector("select");
+    movieFields.append(movieTitle, movieYear, primaryField);
+
+    const seriesFields = document.createElement("div");
+    seriesFields.className = "disc-mapping-grid";
+    seriesFields.dataset.mappingType = "episode";
+    const existingEpisode = jobs.find(job => job.item_type === "episode");
+    const identifiedEpisode = jobs.find(job => recognitionFor(job)?.item_type === "episode");
+    const seriesTitle = field(
+        "Serientitel", "series_title", "text",
+        existingEpisode?.series_title || recognitionFor(identifiedEpisode || {})?.series_title || ""
+    );
+    const season = field(
+        "Staffelnummer",
+        "season_number",
+        "number",
+        existingEpisode ? existingEpisode.season_number :
+            recognitionFor(identifiedEpisode || {})?.season_number ??
+                automaticDiscSeasonNumber(jobs, recognitionFor)
+    );
+    const episodeStart = field(
+        "Erste Episodennummer (nur bei bestätigter Disc-Reihenfolge)",
+        "episode_start",
+        "number",
+        ""
+    );
+    const seriesExtraCategory = field(
+        "Kategorie für Serien-Extras", "episode_extra_category", "select", "featurette",
+        discExtraCategoryOptions
+    );
+    const episodeMatchControls = document.createElement("div");
+    episodeMatchControls.className = "disc-mapping-grid";
+    episodeMatchControls.dataset.mappingType = "episode";
+    const episodeMatchButton = document.createElement("button");
+    episodeMatchButton.type = "button";
+    episodeMatchButton.className = "action";
+    episodeMatchButton.textContent = "EpisodeMatch analysieren";
+    const episodeMatchStatus = document.createElement("div");
+    episodeMatchStatus.className = "muted";
+    episodeMatchStatus.setAttribute("aria-live", "polite");
+    if (transferred) {
+        episodeMatchStatus.textContent = "Die Zuordnung basiert auf dem gespeicherten Disc-Manifest.";
+        episodeMatchControls.appendChild(episodeMatchStatus);
+    } else if (episodeMatchConfigured) {
+        episodeMatchControls.append(episodeMatchButton, episodeMatchStatus);
+    } else {
+        episodeMatchStatus.textContent = "EpisodeMatch ist nicht konfiguriert.";
+        episodeMatchControls.appendChild(episodeMatchStatus);
+    }
+    const episodeMatchResults = document.createElement("div");
+    episodeMatchResults.className = "disc-file-list";
+    seriesFields.append(
+        seriesTitle, season, episodeStart, seriesExtraCategory,
+        episodeMatchControls, episodeMatchResults
+    );
+
+    const fileList = document.createElement("div");
+    fileList.className = "disc-file-list";
+    const rows = jobs.map((job, index) => {
+        const row = document.createElement("div");
+        row.className = "disc-file-row";
+        const filename = document.createElement("div");
+        const source = document.createElement("div");
+        source.className = "disc-source-filename";
+        source.textContent = job.source_filename || `Datei ${job.id}`;
+        const status = document.createElement("div");
+        status.className = "muted";
+        status.textContent = job.excluded
+            ? "Nicht übertragen"
+            : `${job.phase} · ${job.status}`;
+        filename.append(source, status);
+        const controls = document.createElement("div");
+        const role = document.createElement("div");
+        role.className = "muted";
+        role.dataset.movieRole = String(job.id);
+        const recognition = recognitionFor(job);
+        const currentRole = job.item_type === "episode" ? "episode" :
+            job.item_type === "extra" && job.extra_scope === "series" ? "extra" :
+            job.excluded ? "skip" :
+            recognition?.confidence === "high" &&
+                (recognition.item_type === "episode" ||
+                    recognition.item_type === "extra" && recognition.extra_scope === "series")
+                ? recognition.item_type
+                : "";
+        const episodeRoleOptions = [
+            {value: "", label: "Inhalt prüfen"},
+            {value: "episode", label: "Serienepisode"},
+            {value: "extra", label: "Serien-Extra"},
+        ];
+        if (!transferred) episodeRoleOptions.push({value: "skip", label: "Nicht übertragen"});
+        const episodeRole = field("Dateiinhalt", `episode_role_${job.id}`, "select", currentRole, episodeRoleOptions);
+        episodeRole.dataset.episodeRole = String(job.id);
+        const movieOptions = [{value: "include", label: "Film oder Extra übertragen"}];
+        if (!transferred) movieOptions.push({value: "skip", label: "Nicht übertragen"});
+        const movieTransfer = field("Filmdatei", `movie_transfer_${job.id}`, "select",
+            job.excluded ? "skip" : "include", movieOptions);
+        movieTransfer.dataset.movieTransfer = String(job.id);
+        const sourceStem = (job.source_filename || "").replace(/\.[^.]+$/, "");
+        const recognizedExtra = recognition?.confidence === "high" && recognition?.item_type === "extra";
+        const existingExtraTitle = job.item_type === "extra" && job.extra_scope === "movie" &&
+            job.title && job.title.toLowerCase() !== sourceStem.toLowerCase()
+            ? job.title
+            : "";
+        const movieExtraTitle = field(
+            "Plex-Extra-Titel",
+            `movie_extra_title_${job.id}`,
+            "text",
+            existingExtraTitle || (recognizedExtra ? recognition.title : "") || job.title || sourceStem
+        );
+        movieExtraTitle.dataset.movieExtraTitle = String(job.id);
+        const recognizedCategory = recognizedExtra &&
+            validDiscExtraCategory(recognition.extra_category)
+            ? recognition.extra_category
+            : "";
+        const categoryValue = recognizedCategory ||
+            (recognizedExtra
+                ? inferredDiscExtraCategory(recognition.title)
+                : validDiscExtraCategory(job.extra_category) ? job.extra_category : "featurette");
+        const movieExtraCategory = field(
+            "Plex-Extra-Art",
+            `movie_extra_category_${job.id}`,
+            "select",
+            categoryValue,
+            discExtraCategoryOptions
+        );
+        movieExtraCategory.dataset.movieExtraCategory = String(job.id);
+        const number = document.createElement("div");
+        number.className = "muted";
+        number.dataset.episodeNumber = String(job.id);
+        const suggestedEpisode = job.episode_number ||
+            (recognition?.confidence === "high" && recognition?.item_type === "episode"
+                ? recognition.episode_number
+                : discFilenameEpisodeNumber(job.source_filename));
+        const episodeNumber = field(
+            "Episodennummer",
+            `episode_number_${job.id}`,
+            "number",
+            suggestedEpisode || ""
+        );
+        episodeNumber.dataset.episodeInput = String(job.id);
+        const titleField = field(
+            "Folgentitel (optional)",
+            `episode_title_${job.id}`,
+            "text",
+            job.item_type === "episode" ? job.title :
+                recognition?.confidence === "high" && recognition?.item_type === "episode"
+                    ? recognition.title
+                    : ""
+        );
+        titleField.dataset.episodeTitle = String(job.id);
+        controls.append(
+            role, movieTransfer, movieExtraTitle, movieExtraCategory,
+            episodeRole, number, episodeNumber, titleField
+        );
+        row.append(filename, controls);
+        fileList.appendChild(row);
+        return {job, index, role, number, titleField, movieTransfer, movieExtraTitle, movieExtraCategory};
+    });
+
+    const updateRows = () => {
+        const type = form.elements.item_type.value;
+        for (const {job, index, role, number, titleField} of rows) {
+            role.hidden = type !== "movie";
+            number.hidden = type !== "episode";
+            const episodeRole = form.elements.namedItem(`episode_role_${job.id}`);
+            episodeRole.closest("[data-field]").hidden = type !== "episode";
+            const movieTransfer = form.elements.namedItem(`movie_transfer_${job.id}`);
+            movieTransfer.closest("[data-field]").hidden = type !== "movie";
+            const selectedRole = episodeRole.value;
+            const episodeNumber = form.elements.namedItem(`episode_number_${job.id}`);
+            episodeNumber.closest("[data-field]").hidden = type !== "episode" || selectedRole !== "episode";
+            titleField.hidden = type !== "episode" || selectedRole === "";
+            titleField.querySelector("label").textContent = selectedRole === "extra"
+                ? "Serien-Extra-Titel"
+                : "Folgentitel (optional)";
+            number.textContent = episodeNumber.value
+                ? `Folge ${String(episodeNumber.value).padStart(2, "0")}`
+                : selectedRole === "extra"
+                    ? omitExtras.checked
+                        ? "Serien-Extra · wird nicht übertragen"
+                        : "Serien-Extra"
+                    : "Folge nicht sicher erkannt";
+        }
+        movieFields.hidden = type !== "movie";
+        seriesFields.hidden = type !== "episode";
+        omitExtrasControl.hidden = transferred || type !== "movie" && type !== "episode";
+        for (const {job, movieTransfer, role, movieExtraTitle, movieExtraCategory} of rows) {
+            const isPrimary = Number(primary.value) === job.id;
+            const extraHidden = type !== "movie" || isPrimary || omitExtras.checked ||
+                movieTransfer.value === "skip";
+            movieExtraTitle.closest("[data-field]").hidden = extraHidden;
+            movieExtraCategory.closest("[data-field]").hidden = extraHidden;
+            role.textContent = isPrimary
+                ? "Hauptfilm"
+                : omitExtras.checked || movieTransfer.value === "skip"
+                    ? "Extra · wird nicht übertragen"
+                    : `Extra · ${movieExtraCategory.value}`;
+            const option = Array.from(primary.querySelectorAll("option"))
+                .find(candidate => Number(candidate.value) === job.id);
+            if (option) option.disabled = movieTransfer.value === "skip";
+        }
+        if (primary.selectedOptions[0]?.disabled) {
+            const next = Array.from(primary.options).find(option => !option.disabled);
+            if (next) primary.value = next.value;
+        }
+    };
+    const runEpisodeMatch = async () => {
+        const seriesTitleInput = form.elements.namedItem("series_title");
+        const seasonInput = form.elements.namedItem("season_number");
+        if (!seriesTitleInput.value.trim() || seasonInput.value === "") {
+            episodeMatchStatus.textContent = "Serientitel und Staffelnummer vor der Analyse eingeben.";
+            return;
+        }
+        episodeMatchButton.disabled = true;
+        episodeMatchStatus.className = "muted";
+        episodeMatchStatus.textContent = "EpisodeMatch analysiert die MKV-Dateien. Die Analyse kann einige Minuten dauern.";
+        episodeMatchResults.replaceChildren();
+        try {
+            const response = await fetch("/api/discs/episode-match", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    disc_key: jobs[0].disc_key,
+                    series_title: seriesTitleInput.value.trim(),
+                    season_number: Number(seasonInput.value),
+                }),
+            });
+            const body = await response.text();
+            if (!response.ok) throw new Error(body || `HTTP ${response.status}`);
+            const result = JSON.parse(body);
+            const suggestions = new Map(
+                (result.entries || []).map(entry => [String(entry.file).toLowerCase(), entry])
+            );
+            form.elements.item_type.value = "episode";
+            jobs.forEach(job => {
+                const suggestion = suggestions.get((job.source_filename || "").toLowerCase());
+                if (!suggestion || !suggestion.auto_apply) return;
+                const role = form.elements.namedItem(`episode_role_${job.id}`);
+                const episodeNumber = form.elements.namedItem(`episode_number_${job.id}`);
+                const title = form.elements.namedItem(`episode_title_${job.id}`);
+                if (!role.value) role.value = "episode";
+                if (!episodeNumber.value) episodeNumber.value = String(suggestion.episode_number);
+                if (!title.value && suggestion.title) title.value = suggestion.title;
+            });
+            updateRows();
+
+            for (const suggestion of result.entries || []) {
+                const line = document.createElement("div");
+                line.className = "muted";
+                const confidence = `${Math.round(Number(suggestion.confidence) * 100)}%`;
+                line.textContent = [
+                    `${suggestion.file}: ${suggestion.code} — ${suggestion.title || "Folgentitel unbekannt"} (${confidence})`,
+                    suggestion.auto_apply ? "Vorschlag vorausgefüllt; bitte prüfen." : "Manuelle Prüfung erforderlich.",
+                    (suggestion.methods || []).join(", "),
+                    (suggestion.reasoning || []).join(" · "),
+                    (suggestion.warnings || []).join(" · "),
+                ].filter(Boolean).join(" · ");
+                episodeMatchResults.appendChild(line);
+            }
+            for (const unassigned of result.unassigned || []) {
+                const line = document.createElement("div");
+                line.className = "muted";
+                const guess = unassigned.best_guess_episode
+                    ? `; beste Vermutung Folge ${unassigned.best_guess_episode} (${Math.round(Number(unassigned.best_guess_confidence) * 100)}%)`
+                    : "";
+                line.textContent = `${unassigned.file}: nicht zugeordnet — ${unassigned.reason || "keine sichere Zuordnung"}${guess}`;
+                episodeMatchResults.appendChild(line);
+            }
+            for (const report of result.pillar_reports || []) {
+                if (report.status !== "failed") continue;
+                const line = document.createElement("div");
+                line.className = "queue-message error";
+                line.textContent = `${report.file || "Disc"} · ${report.pillar}: ${report.detail}`;
+                episodeMatchResults.appendChild(line);
+            }
+            for (const warning of result.warnings || []) {
+                const line = document.createElement("div");
+                line.className = "queue-message error";
+                line.textContent = warning;
+                episodeMatchResults.appendChild(line);
+            }
+            episodeMatchStatus.textContent =
+                `${result.series} · Staffel ${result.season}: ${result.entries?.length || 0} Vorschlag/Vorschläge; ` +
+                "nur eindeutige Treffer ab 93% wurden vorausgefüllt. " +
+                "Es wurde nichts umbenannt, getaggt oder übertragen.";
+        } catch (error) {
+            episodeMatchStatus.textContent = `EpisodeMatch fehlgeschlagen: ${error.message}`;
+            episodeMatchStatus.className = "queue-message error";
+        } finally {
+            episodeMatchButton.disabled = false;
+        }
+    };
+    form.append(itemType, omitExtrasControl, movieFields, seriesFields, fileList);
+    form.elements.item_type.addEventListener("change", updateRows);
+    form.elements.primary_job_id.addEventListener("change", updateRows);
+    form.elements.episode_extra_category.addEventListener("change", updateRows);
+    if (episodeMatchConfigured) {
+        episodeMatchButton.addEventListener("click", runEpisodeMatch);
+    }
+    omitExtras.addEventListener("change", updateRows);
+    for (const job of jobs) {
+        form.elements.namedItem(`episode_role_${job.id}`).addEventListener("change", updateRows);
+        form.elements.namedItem(`movie_transfer_${job.id}`).addEventListener("change", updateRows);
+        form.elements.namedItem(`movie_extra_category_${job.id}`).addEventListener("change", updateRows);
+    }
+    form.elements.episode_start.addEventListener("input", () => {
+        const requestedStart = Number(form.elements.episode_start.value) || 0;
+        if (requestedStart > 0) {
+            let episodeIndex = 0;
+            jobs.forEach(job => {
+                if (form.elements.namedItem(`episode_role_${job.id}`).value !== "episode") return;
+                form.elements.namedItem(`episode_number_${job.id}`).value =
+                    String(requestedStart + episodeIndex);
+                episodeIndex++;
+            });
+        }
+        updateRows();
+    });
+    for (const job of jobs) {
+        form.elements.namedItem(`episode_number_${job.id}`).addEventListener("input", updateRows);
+    }
+    const dirtyList = document.getElementById(options.dirtyListId ||
+        (transferred ? "discHistory" : "discJobs"));
+    form.addEventListener("input", () => {
+        dirtyList.dataset.dirty = "true";
+    });
+    form.addEventListener("change", () => {
+        dirtyList.dataset.dirty = "true";
+    });
+    updateRows();
+
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.className = "action";
+    save.textContent = "Disc-Zuordnung speichern";
+    form.appendChild(save);
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const value = name => form.elements[name].value;
+        const type = value("item_type");
+        const omitExtras = form.elements.namedItem("omit_extras").checked;
+        const payload = {
+            disc_key: jobs[0].disc_key,
+            job_ids: jobs.map(job => Number(job.id)),
+            item_type: type,
+            title: type === "movie" ? value("title").trim() : "",
+            year: type === "movie" ? Number(value("year") || 0) : 0,
+            primary_job_id: type === "movie" ? Number(value("primary_job_id")) : 0,
+            extra_category: "",
+            extra_titles: {},
+            extra_categories: {},
+            series_title: type === "episode" ? value("series_title").trim() : "",
+            season_number: type === "episode" && value("season_number") !== ""
+                ? Number(value("season_number"))
+                : null,
+            episode_start: type === "episode" ? Number(value("episode_start") || 0) : 0,
+            episode_extra_category: type === "episode" ? value("episode_extra_category") : "",
+            episode_numbers: {},
+            episode_roles: {},
+            episode_titles: {},
+            excluded_job_ids: [],
+        };
+        for (const job of jobs) {
+            const movieTransfer = form.elements.namedItem(`movie_transfer_${job.id}`);
+            const episodeRole = form.elements.namedItem(`episode_role_${job.id}`);
+            const isExtra = type === "movie"
+                ? Number(value("primary_job_id")) !== job.id
+                : episodeRole?.value === "extra";
+            if ((type === "movie" && movieTransfer?.value === "skip") ||
+                (type === "episode" && episodeRole?.value === "skip") ||
+                (omitExtras && isExtra) || type === "exclude") {
+                payload.excluded_job_ids.push(job.id);
+            }
+            const input = form.elements[`episode_title_${job.id}`];
+            payload.episode_titles[job.id] = input ? input.value.trim() : "";
+            const movieExtraTitle = form.elements.namedItem(`movie_extra_title_${job.id}`);
+            payload.extra_titles[job.id] = movieExtraTitle ? movieExtraTitle.value.trim() : "";
+            const movieExtraCategory = form.elements.namedItem(`movie_extra_category_${job.id}`);
+            payload.extra_categories[job.id] = movieExtraCategory ? movieExtraCategory.value : "";
+            const episodeNumber = form.elements.namedItem(`episode_number_${job.id}`);
+            payload.episode_numbers[job.id] = episodeNumber ? Number(episodeNumber.value || 0) : 0;
+            payload.episode_roles[job.id] = episodeRole ? episodeRole.value : "";
+        }
+        await saveDiscGroupMapping(payload, transferred);
+    });
+    return form;
+}
+
+async function saveDiscGroupMapping(payload, transferred = false) {
+    const message = document.getElementById("discMessage");
+    try {
+        const validType = transferred
+            ? payload.item_type === "movie" || payload.item_type === "episode"
+            : payload.item_type === "movie" || payload.item_type === "episode" ||
+                payload.item_type === "exclude";
+        if (!validType) {
+            throw new Error("Bitte Film, Serienepisode oder Nicht übertragen auswählen.");
+        }
+        const response = await fetch(transferred
+            ? "/api/discs/transferred/mapping"
+            : "/api/discs/mapping", {
+            method: "PATCH",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+            throw new Error((await response.text()) || `HTTP ${response.status}`);
+        }
+        message.textContent = transferred
+            ? "Zuordnung gespeichert. Geänderte Ziele werden neu einsortiert."
+            : "Disc-Zuordnung gespeichert.";
+        message.className = "queue-message success";
+        document.getElementById("discHistory").dataset.dirty = "false";
+        await loadDiscs(true);
+    } catch (error) {
+        message.textContent = `Disc-Zuordnung konnte nicht gespeichert werden: ${error.message}`;
+        message.className = "queue-message error";
+    }
 }
 
 function createDiscActionButton(jobID, action, label) {
@@ -3273,6 +4528,127 @@ async function saveDiscMode() {
     } catch (error) {
         message.textContent = `Disc-Modus konnte nicht gespeichert werden: ${error.message}`;
         message.className = "queue-message error";
+    }
+}
+
+async function saveDiscReadingPause() {
+    const button = document.getElementById("discReadingPause");
+    const message = document.getElementById("discReadingPauseStatus");
+    const paused = button.dataset.paused !== "true";
+    button.disabled = true;
+    try {
+        const response = await fetch("/api/discs/reading-pause", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({paused}),
+        });
+        if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+        message.textContent = paused
+            ? "Automatisches Einlesen pausiert."
+            : "Automatisches Einlesen fortgesetzt.";
+        button.dataset.paused = String(paused);
+        button.textContent = paused ? "Disc-Einlesen fortsetzen" : "Disc-Einlesen pausieren";
+        await loadDiscs();
+    } catch (error) {
+        message.textContent = `Disc-Einlesepause konnte nicht gespeichert werden: ${error.message}`;
+    } finally {
+        button.disabled = button.dataset.configured !== "true";
+    }
+}
+
+async function stopDiscReading() {
+    const button = document.getElementById("discReadingStop");
+    const message = document.getElementById("discReadingStopStatus");
+    button.disabled = true;
+    try {
+        const response = await fetch("/api/discs/stop", {method: "POST"});
+        if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+        const result = await response.json();
+        if (result.stopped_reads > 0) {
+            message.textContent = "Stop angefordert; MakeMKV beendet den laufenden Lesevorgang.";
+        } else if (result.stopped_requests > 0) {
+            message.textContent = "Ausstehender Disc-Leseauftrag wurde abgebrochen.";
+        } else {
+            message.textContent = "Kein aktiver Disc-Lesevorgang gefunden; automatische Reads sind pausiert.";
+        }
+        await loadDiscs();
+    } catch (error) {
+        message.textContent = `Disc-Lesevorgang konnte nicht gestoppt werden: ${error.message}`;
+        button.disabled = false;
+    }
+}
+
+async function queueDiscReread() {
+    const button = document.getElementById("discReread");
+    const status = document.getElementById("discRereadStatus");
+    button.disabled = true;
+    try {
+        const response = await fetch("/api/discs/reread", {method: "POST"});
+        if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+        status.textContent = "Erneutes Einlesen angefordert. Der Fortschritt erscheint bei den Disc-Lesevorgängen.";
+        await loadDiscs();
+    } catch (error) {
+        status.textContent = `Disc konnte nicht erneut eingelesen werden: ${error.message}`;
+        button.disabled = false;
+    }
+}
+
+async function queueDiscMetadataReread() {
+    const button = document.getElementById("discMetadataReread");
+    const status = document.getElementById("discMetadataRereadStatus");
+    button.disabled = true;
+    try {
+        const response = await fetch("/api/discs/metadata-reread", {method: "POST"});
+        if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+        status.textContent = "Metadaten- und Playlist-Neulesen angefordert; es werden keine Titeldateien gesichert.";
+        await loadDiscs();
+    } catch (error) {
+        status.textContent = `Metadaten konnten nicht erneut eingelesen werden: ${error.message}`;
+        button.disabled = false;
+    }
+}
+
+async function clearDiscHistory() {
+    if (!window.confirm("Abgeschlossene Übertragungen aus dem Verlauf entfernen? Die Disc-Identitäten und offenen bzw. wiederholbaren Aufträge bleiben erhalten.")) {
+        return;
+    }
+    const message = document.getElementById("discMessage");
+    try {
+        const response = await fetch("/api/discs/history", {method: "DELETE"});
+        if (!response.ok) {
+            throw new Error((await response.text()) || `HTTP ${response.status}`);
+        }
+        const result = await response.json();
+        message.textContent = `${result.deleted} abgeschlossene Übertragung(en) aus dem Verlauf entfernt.`;
+        message.className = "queue-message success";
+        await loadDiscs(true);
+    } catch (error) {
+        message.textContent = `Disc-Verlauf konnte nicht geleert werden: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+async function deleteDiscHistoryJob(job, button) {
+    if (!window.confirm(
+        `Den Verlaufseintrag „${job.title || job.source_filename || "Disc-Datei"}“ löschen? ` +
+        "Die übertragenen Dateien auf dem NAS und das Disc-Manifest bleiben erhalten."
+    )) {
+        return;
+    }
+    const message = document.getElementById("discMessage");
+    button.disabled = true;
+    try {
+        const response = await fetch(`/api/discs/jobs/${encodeURIComponent(job.id)}`, {method: "DELETE"});
+        if (!response.ok) {
+            throw new Error((await response.text()) || `HTTP ${response.status}`);
+        }
+        message.textContent = "Der Verlaufseintrag wurde entfernt. Übertragene Dateien und Disc-Manifest bleiben erhalten.";
+        message.className = "queue-message success";
+        await loadDiscs(true);
+    } catch (error) {
+        message.textContent = `Disc-Verlaufseintrag konnte nicht gelöscht werden: ${error.message}`;
+        message.className = "queue-message error";
+        button.disabled = false;
     }
 }
 
@@ -3902,6 +5278,7 @@ async function loadPauses() {
     const list = document.getElementById("pauseRules");
     try {
         const data = await api("/api/pauses");
+        await loadTempCleanupSettings();
         const state = data.state || {};
         const downloadCard = document.getElementById("downloadPauseState");
         const iptvCard = document.getElementById("iptvPauseState");
@@ -3953,6 +5330,76 @@ async function loadPauses() {
         message.className = "queue-message error";
         message.textContent = `Pausen konnten nicht geladen werden: ${error.message}`;
         list.appendChild(message);
+    }
+}
+
+async function loadTempCleanupSettings() {
+    const message = document.getElementById("tempCleanupMessage");
+    try {
+        const data = await api("/api/temp-cleanup");
+        document.getElementById("tempCleanupHours").value = String(data.retention_hours || 0);
+        const folders = data.folders || {};
+        for (const option of document.getElementById("tempCleanupCategory").options) {
+            option.disabled = !folders[option.value];
+        }
+        if (document.getElementById("tempCleanupCategory").selectedOptions[0]?.disabled) {
+            const available = Array.from(document.getElementById("tempCleanupCategory").options)
+                .find(option => !option.disabled);
+            if (available) document.getElementById("tempCleanupCategory").value = available.value;
+        }
+    } catch (error) {
+        message.textContent = `Temp-Einstellungen konnten nicht geladen werden: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+async function saveTempCleanupSettings() {
+    const message = document.getElementById("tempCleanupMessage");
+    const hours = Number(document.getElementById("tempCleanupHours").value);
+    try {
+        if (!Number.isSafeInteger(hours) || hours < 0 || hours > 87600) {
+            throw new Error("Bitte 0 bis 87600 Stunden eingeben.");
+        }
+        const response = await fetch("/api/temp-cleanup", {
+            method: "PATCH",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({retention_hours: hours}),
+        });
+        const body = await response.text();
+        if (!response.ok) throw new Error(body || `HTTP ${response.status}`);
+        message.textContent = hours === 0
+            ? "Automatische Temp-Bereinigung deaktiviert."
+            : `Temp-Dateien werden nach ${hours} Stunden bereinigt.`;
+        message.className = "queue-message success";
+    } catch (error) {
+        message.textContent = `Temp-Einstellung konnte nicht gespeichert werden: ${error.message}`;
+        message.className = "queue-message error";
+    }
+}
+
+async function clearTempFolderNow() {
+    const categorySelect = document.getElementById("tempCleanupCategory");
+    const category = categorySelect.value;
+    const labels = {movies: "Film-Temp-Ordner", series: "Serien-Temp-Ordner", discs: "Disc-Temp-Ordner"};
+    const message = document.getElementById("tempCleanupMessage");
+    if (categorySelect.selectedOptions[0]?.disabled ||
+        !window.confirm(`${labels[category]} jetzt leeren? Laufende und noch benötigte Dateien werden übersprungen.`)) {
+        return;
+    }
+    try {
+        const response = await fetch("/api/temp-cleanup/clear", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({category}),
+        });
+        const body = await response.text();
+        if (!response.ok) throw new Error(body || `HTTP ${response.status}`);
+        const result = JSON.parse(body);
+        message.textContent = `${labels[category]} geleert: ${result.removed} Datei(en) entfernt; ${result.skipped} Datei(en) geschützt oder übersprungen.`;
+        message.className = "queue-message success";
+    } catch (error) {
+        message.textContent = `Temp-Ordner konnte nicht geleert werden: ${error.message}`;
+        message.className = "queue-message error";
     }
 }
 
@@ -4885,9 +6332,16 @@ document.getElementById("mediathekSyncButton").addEventListener("click", syncMed
 document.getElementById("discRefresh").addEventListener("click", () => loadDiscs(true));
 document.getElementById("discNotifications").addEventListener("click", enableDiscNotifications);
 document.getElementById("discModeSave").addEventListener("click", saveDiscMode);
+document.getElementById("discReadingPause").addEventListener("click", saveDiscReadingPause);
+document.getElementById("discReadingStop").addEventListener("click", stopDiscReading);
+document.getElementById("discReread").addEventListener("click", queueDiscReread);
+document.getElementById("discMetadataReread").addEventListener("click", queueDiscMetadataReread);
+document.getElementById("discHistoryClear").addEventListener("click", clearDiscHistory);
 document.getElementById("pauseMode").addEventListener("change", updatePauseModeFields);
 document.getElementById("pauseForm").addEventListener("submit", createPauseRule);
 document.getElementById("pauseRefresh").addEventListener("click", loadPauses);
+document.getElementById("tempCleanupSave").addEventListener("click", saveTempCleanupSettings);
+document.getElementById("tempCleanupNow").addEventListener("click", clearTempFolderNow);
 updatePauseModeFields();
 
 loadCategories("movies");

@@ -18,6 +18,7 @@ import (
 	"github.com/Thiritin/m3u-downloader/internal/disc"
 	"github.com/Thiritin/m3u-downloader/internal/mediathek"
 	"github.com/Thiritin/m3u-downloader/internal/store"
+	"github.com/Thiritin/m3u-downloader/internal/tempcleanup"
 )
 
 func TestJobHTTPActions(t *testing.T) {
@@ -279,6 +280,55 @@ func TestJobHTTPActions(t *testing.T) {
 		t.Fatalf("cancelled retry status = %d: %s",
 			cancelledRetryResponse.Code,
 			cancelledRetryResponse.Body.String())
+	}
+}
+
+func TestTempCleanupHTTPSettingsAndManualClear(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	root := t.TempDir()
+	file := filepath.Join(root, "orphan.mkv")
+	if err := os.WriteFile(file, []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := New(st, nil, catalog.EnqueueConfig{})
+	server.SetTempCleaner(&tempcleanup.Cleaner{
+		Store: st,
+		Roots: map[tempcleanup.Category]string{tempcleanup.Movies: root},
+	})
+	handler, err := server.Handler(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	getResponse := httptest.NewRecorder()
+	handler.ServeHTTP(getResponse, httptest.NewRequest(http.MethodGet, "/api/temp-cleanup", nil))
+	if getResponse.Code != http.StatusOK {
+		t.Fatalf("GET settings status = %d: %s", getResponse.Code, getResponse.Body.String())
+	}
+	patchResponse := httptest.NewRecorder()
+	handler.ServeHTTP(patchResponse, httptest.NewRequest(
+		http.MethodPatch, "/api/temp-cleanup", strings.NewReader(`{"retention_hours":24}`),
+	))
+	if patchResponse.Code != http.StatusOK {
+		t.Fatalf("PATCH settings status = %d: %s", patchResponse.Code, patchResponse.Body.String())
+	}
+
+	clearResponse := httptest.NewRecorder()
+	handler.ServeHTTP(clearResponse, httptest.NewRequest(
+		http.MethodPost, "/api/temp-cleanup/clear", strings.NewReader(`{"category":"movies"}`),
+	))
+	if clearResponse.Code != http.StatusOK {
+		t.Fatalf("POST clear status = %d: %s", clearResponse.Code, clearResponse.Body.String())
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("manual clear left orphan file behind (stat error %v)", err)
 	}
 }
 
@@ -577,6 +627,15 @@ func TestDiscStatusAndModeHTTP(t *testing.T) {
 	if setMode.Code != http.StatusOK {
 		t.Fatalf("POST /api/discs/mode status = %d: %s", setMode.Code, setMode.Body.String())
 	}
+	selectiveMode := httptest.NewRecorder()
+	server.ServeHTTP(selectiveMode, httptest.NewRequest(
+		http.MethodPost,
+		"/api/discs/mode",
+		strings.NewReader(`{"mode":"selective"}`),
+	))
+	if selectiveMode.Code != http.StatusOK {
+		t.Fatalf("POST selective disc mode status = %d: %s", selectiveMode.Code, selectiveMode.Body.String())
+	}
 
 	invalidMode := httptest.NewRecorder()
 	server.ServeHTTP(invalidMode, httptest.NewRequest(
@@ -586,6 +645,120 @@ func TestDiscStatusAndModeHTTP(t *testing.T) {
 	))
 	if invalidMode.Code != http.StatusBadRequest {
 		t.Fatalf("invalid mode status = %d, want %d", invalidMode.Code, http.StatusBadRequest)
+	}
+}
+
+func TestDiscTitleSelectionAndReadingPauseHTTP(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	if err := st.SaveDiscTitlePreview(ctx, "disc-key", "E:", "TEST_DISC", "bluray",
+		`[{"id":"0","name":"Feature","size_bytes":100}]`); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(st, nil, catalog.EnqueueConfig{}).Handler(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	selectTitles := httptest.NewRecorder()
+	handler.ServeHTTP(selectTitles, httptest.NewRequest(
+		http.MethodPost,
+		"/api/discs/title-selection",
+		strings.NewReader(`{"disc_key":"disc-key","title_ids":["0"]}`),
+	))
+	if selectTitles.Code != http.StatusOK {
+		t.Fatalf("save title selection status = %d: %s", selectTitles.Code, selectTitles.Body.String())
+	}
+	invalidTitles := httptest.NewRecorder()
+	handler.ServeHTTP(invalidTitles, httptest.NewRequest(
+		http.MethodPost,
+		"/api/discs/title-selection",
+		strings.NewReader(`{"disc_key":"disc-key","title_ids":["missing"]}`),
+	))
+	if invalidTitles.Code != http.StatusBadRequest {
+		t.Fatalf("invalid title selection status = %d, want 400: %s", invalidTitles.Code, invalidTitles.Body.String())
+	}
+
+	if started, err := st.BeginDiscRead(ctx, "active-read", "E:", "TEST_DISC"); err != nil || !started {
+		t.Fatalf("BeginDiscRead started=%t err=%v", started, err)
+	}
+	pause := httptest.NewRecorder()
+	handler.ServeHTTP(pause, httptest.NewRequest(
+		http.MethodPost,
+		"/api/discs/reading-pause",
+		strings.NewReader(`{"paused":true}`),
+	))
+	if pause.Code != http.StatusOK {
+		t.Fatalf("set disc reading pause status = %d: %s", pause.Code, pause.Body.String())
+	}
+	var pauseResult struct {
+		Paused bool `json:"paused"`
+	}
+	if err := json.Unmarshal(pause.Body.Bytes(), &pauseResult); err != nil {
+		t.Fatal(err)
+	}
+	if !pauseResult.Paused {
+		t.Fatalf("pause result = %+v, want paused", pauseResult)
+	}
+	readJobs, err := st.ListDiscReadJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readJobs) != 1 || readJobs[0].Status != "reading" {
+		t.Fatalf("pause unexpectedly stopped an active read: %+v", readJobs)
+	}
+	missingPauseValue := httptest.NewRecorder()
+	handler.ServeHTTP(missingPauseValue, httptest.NewRequest(
+		http.MethodPost,
+		"/api/discs/reading-pause",
+		strings.NewReader(`{}`),
+	))
+	if missingPauseValue.Code != http.StatusBadRequest {
+		t.Fatalf("missing pause value status = %d, want 400", missingPauseValue.Code)
+	}
+	paused, err := st.GetDiscReadingPaused(ctx)
+	if err != nil || !paused {
+		t.Fatalf("stored disc-reading pause = %t, error = %v", paused, err)
+	}
+
+	status := httptest.NewRecorder()
+	handler.ServeHTTP(status, httptest.NewRequest(http.MethodGet, "/api/discs", nil))
+	var response struct {
+		ReadingPaused bool `json:"reading_paused"`
+		TitlePreviews []struct {
+			Status      string   `json:"status"`
+			SelectedIDs []string `json:"selected_ids"`
+		} `json:"title_previews"`
+	}
+	if err := json.Unmarshal(status.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if status.Code != http.StatusOK || !response.ReadingPaused || len(response.TitlePreviews) != 1 ||
+		response.TitlePreviews[0].Status != "selected" ||
+		len(response.TitlePreviews[0].SelectedIDs) != 1 || response.TitlePreviews[0].SelectedIDs[0] != "0" {
+		t.Fatalf("disc status = %d, %+v", status.Code, response)
+	}
+
+	stop := httptest.NewRecorder()
+	handler.ServeHTTP(stop, httptest.NewRequest(http.MethodPost, "/api/discs/stop", nil))
+	if stop.Code != http.StatusOK {
+		t.Fatalf("POST /api/discs/stop status = %d: %s", stop.Code, stop.Body.String())
+	}
+	var stopResult struct {
+		Paused       bool  `json:"paused"`
+		StoppedReads int64 `json:"stopped_reads"`
+	}
+	if err := json.Unmarshal(stop.Body.Bytes(), &stopResult); err != nil {
+		t.Fatal(err)
+	}
+	if !stopResult.Paused || stopResult.StoppedReads != 1 {
+		t.Fatalf("stop result = %+v, want paused with one stopped read", stopResult)
 	}
 }
 
@@ -629,6 +802,7 @@ func TestDiscStatusReportsDetectedMedia(t *testing.T) {
 		t.Fatalf("GET /api/discs status = %d: %s", response.Code, response.Body.String())
 	}
 	var body struct {
+		ConfiguredDrive   string             `json:"configured_drive"`
 		DriveState        string             `json:"drive_state"`
 		ReaderAvailable   bool               `json:"reader_available"`
 		Drives            []disc.Drive       `json:"drives"`
@@ -638,7 +812,7 @@ func TestDiscStatusReportsDetectedMedia(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.DriveState != "media_detected" || !body.ReaderAvailable ||
+	if body.ConfiguredDrive != "D:" || body.DriveState != "media_detected" || !body.ReaderAvailable ||
 		len(body.Drives) != 1 || body.Drives[0].VolumeName != "CHICAGO_FIRE" {
 		t.Fatalf("disc status = %+v", body)
 	}
@@ -648,6 +822,183 @@ func TestDiscStatusReportsDetectedMedia(t *testing.T) {
 	}
 	if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
 		t.Fatalf("status request created staging directory: stat err = %v", err)
+	}
+}
+
+func TestQueueDiscRereadHTTP(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	server := New(st, nil, catalog.EnqueueConfig{})
+	server.SetDiscConfig(true, "D:", filepath.Join(t.TempDir(), "Discs"))
+	server.SetDiscReader(discStatusReader{
+		drives: []disc.Drive{{
+			ID: "D:", MediaPresent: true, VolumeName: "TEST_DISC", MediaID: "D:1234:TEST_DISC",
+		}},
+	})
+	handler, err := server.Handler(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("test")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/discs/reread", nil))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/discs/reread status=%d: %s", response.Code, response.Body.String())
+	}
+	if active, err := st.HasActiveDiscReread(context.Background(), "D:"); err != nil || !active {
+		t.Fatalf("reread queued=%t err=%v", active, err)
+	}
+}
+
+func TestQueueDiscMetadataRereadHTTP(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	server := New(st, nil, catalog.EnqueueConfig{})
+	server.SetDiscConfig(true, "D:", filepath.Join(t.TempDir(), "Discs"))
+	server.SetDiscReader(discStatusReader{
+		drives: []disc.Drive{{
+			ID: "D:", MediaPresent: true, VolumeName: "TEST_DISC", MediaID: "D:1234:TEST_DISC",
+		}},
+	})
+	handler, err := server.Handler(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("test")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/discs/metadata-reread", nil))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/discs/metadata-reread status=%d: %s", response.Code, response.Body.String())
+	}
+	var requestType string
+	if err := st.DB().QueryRowContext(context.Background(),
+		`SELECT request_type FROM disc_reread_requests`).Scan(&requestType); err != nil {
+		t.Fatal(err)
+	}
+	if requestType != "metadata" {
+		t.Fatalf("queued request type=%q, want metadata", requestType)
+	}
+}
+
+func TestClearDiscHistoryHTTP(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	completedID, err := st.CreateDiscJob(ctx, store.NewDiscJob{
+		DiscKey: "completed-disc", MediaType: "dvd", Mode: "batch",
+		ItemType: "movie", Title: "Completed", SourcePath: filepath.Join(t.TempDir(), "completed.mkv"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().ExecContext(ctx,
+		`UPDATE disc_jobs SET status='completed',phase='completed' WHERE id=?`, completedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateDiscJob(ctx, store.NewDiscJob{
+		DiscKey: "pending-disc", MediaType: "dvd", Mode: "batch",
+		ItemType: "unknown", Title: "Pending", SourcePath: filepath.Join(t.TempDir(), "pending.mkv"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, err := New(st, nil, catalog.EnqueueConfig{}).Handler(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/api/discs/history", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/discs/history status = %d: %s", response.Code, response.Body.String())
+	}
+	var result struct {
+		Deleted int64 `json:"deleted"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Deleted != 1 {
+		t.Fatalf("deleted=%d, want 1", result.Deleted)
+	}
+	jobs, err := st.ListDiscJobs(ctx)
+	if err != nil || len(jobs) != 1 || jobs[0].Status != "pending" {
+		t.Fatalf("remaining jobs=%+v err=%v", jobs, err)
+	}
+}
+
+func TestDeleteCompletedDiscJobHTTP(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	completedID, err := st.CreateDiscJob(ctx, store.NewDiscJob{
+		DiscKey: "completed-disc", MediaType: "dvd", Mode: "batch",
+		ItemType: "movie", Title: "Completed", SourcePath: filepath.Join(t.TempDir(), "completed.mkv"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().ExecContext(ctx,
+		`UPDATE disc_jobs SET status='completed',phase='completed' WHERE id=?`, completedID); err != nil {
+		t.Fatal(err)
+	}
+	pendingID, err := st.CreateDiscJob(ctx, store.NewDiscJob{
+		DiscKey: "pending-disc", MediaType: "dvd", Mode: "batch",
+		ItemType: "unknown", Title: "Pending", SourcePath: filepath.Join(t.TempDir(), "pending.mkv"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := New(st, nil, catalog.EnqueueConfig{}).Handler(fstest.MapFS{
+		"index.html": &fstest.MapFile{Data: []byte("test")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := httptest.NewRequest(http.MethodDelete,
+		fmt.Sprintf("/api/discs/jobs/%d", completedID), nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("delete completed job status=%d: %s", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodDelete,
+		fmt.Sprintf("/api/discs/jobs/%d", pendingID), nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("delete pending job status=%d, want %d: %s",
+			response.Code, http.StatusConflict, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodDelete, "/api/discs/jobs/999999", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("delete missing job status=%d, want %d: %s",
+			response.Code, http.StatusNotFound, response.Body.String())
+	}
+
+	jobs, err := st.ListDiscJobs(ctx)
+	if err != nil || len(jobs) != 1 || jobs[0].ID != pendingID {
+		t.Fatalf("remaining jobs=%+v err=%v", jobs, err)
 	}
 }
 
@@ -788,7 +1139,7 @@ func TestDiscJobMappingAndActionsHTTP(t *testing.T) {
 		{
 			name: "episode",
 			body: map[string]any{
-				"item_type": "episode", "title": "Pilot",
+				"item_type": "episode", "title": "",
 				"series_title": "Chicago Fire", "season_number": 12, "episode_number": 1,
 			},
 			wantDest: filepath.Join(seriesDir, "Chicago Fire", "Season 12", "Chicago Fire - S12E01.mkv"),

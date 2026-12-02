@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -89,11 +90,116 @@ func applySchemaAndMigrations(db *sql.DB) (err error) {
 	if err := migrateDiscMappingMetadata(conn); err != nil {
 		return fmt.Errorf("migrate disc mapping metadata: %w", err)
 	}
+	if err := migrateDiscExcluded(conn); err != nil {
+		return fmt.Errorf("migrate disc exclusion metadata: %w", err)
+	}
+	if err := migrateDiscManifestPath(conn); err != nil {
+		return fmt.Errorf("migrate disc manifest path: %w", err)
+	}
+	if err := migrateDiscMetadataPreview(conn); err != nil {
+		return fmt.Errorf("migrate disc metadata preview: %w", err)
+	}
+	if err := migrateDiscRereadRequestType(conn); err != nil {
+		return fmt.Errorf("migrate disc reread request type: %w", err)
+	}
+	if err := migrateDiscPreferenceModes(conn); err != nil {
+		return fmt.Errorf("migrate disc preference modes: %w", err)
+	}
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return fmt.Errorf("commit schema migration: %w", err)
 	}
+
 	committed = true
 	return nil
+}
+
+func migrateDiscMetadataPreview(conn *sql.Conn) error {
+	columns, err := tableColumns(conn, "disc_title_previews")
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if !columns["recognition_json"] {
+		if _, err := conn.ExecContext(ctx,
+			`ALTER TABLE disc_title_previews ADD COLUMN recognition_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if !columns["metadata_only"] {
+		if _, err := conn.ExecContext(ctx,
+			`ALTER TABLE disc_title_previews ADD COLUMN metadata_only INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateDiscRereadRequestType(conn *sql.Conn) error {
+	columns, err := tableColumns(conn, "disc_reread_requests")
+	if err != nil {
+		return err
+	}
+	if columns["request_type"] {
+		return nil
+	}
+	_, err = conn.ExecContext(context.Background(),
+		`ALTER TABLE disc_reread_requests ADD COLUMN request_type TEXT NOT NULL DEFAULT 'read'`)
+	return err
+}
+
+func migrateDiscPreferenceModes(conn *sql.Conn) error {
+	var definition string
+	if err := conn.QueryRowContext(context.Background(),
+		`SELECT sql FROM sqlite_master WHERE type='table' AND name='disc_preferences'`).Scan(&definition); err != nil {
+		return err
+	}
+	if strings.Contains(definition, "'selective'") {
+		return nil
+	}
+	ctx := context.Background()
+	statements := []string{
+		`ALTER TABLE disc_preferences RENAME TO disc_preferences_legacy`,
+		`CREATE TABLE disc_preferences (
+			id INTEGER PRIMARY KEY CHECK(id = 1),
+			mode TEXT NOT NULL CHECK(mode IN ('batch','quick','selective'))
+		)`,
+		`INSERT INTO disc_preferences(id,mode)
+		 SELECT id,CASE WHEN mode IN ('batch','quick') THEN mode ELSE 'batch' END
+		 FROM disc_preferences_legacy`,
+		`DROP TABLE disc_preferences_legacy`,
+	}
+	for _, statement := range statements {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateDiscExcluded(conn *sql.Conn) error {
+	columns, err := tableColumns(conn, "disc_jobs")
+	if err != nil {
+		return err
+	}
+	if columns["excluded"] {
+		return nil
+	}
+	_, err = conn.ExecContext(context.Background(),
+		`ALTER TABLE disc_jobs ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0`)
+	return err
+}
+
+func migrateDiscManifestPath(conn *sql.Conn) error {
+	columns, err := tableColumns(conn, "disc_jobs")
+	if err != nil {
+		return err
+	}
+	if columns["manifest_path"] {
+		return nil
+	}
+	_, err = conn.ExecContext(context.Background(),
+		`ALTER TABLE disc_jobs ADD COLUMN manifest_path TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 func tableColumns(conn *sql.Conn, table string) (map[string]bool, error) {
@@ -254,6 +360,7 @@ func migrateDiscMappingMetadata(conn *sql.Conn) error {
 		{name: "parent_title", definition: `TEXT NOT NULL DEFAULT ''`},
 		{name: "extra_scope", definition: `TEXT NOT NULL DEFAULT ''`},
 		{name: "extra_category", definition: `TEXT NOT NULL DEFAULT ''`},
+		{name: "recognition_json", definition: `TEXT NOT NULL DEFAULT ''`},
 	} {
 		if columns[column.name] {
 			continue

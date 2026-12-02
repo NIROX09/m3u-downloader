@@ -9,12 +9,14 @@ import (
 var ErrReaderUnavailable = errors.New("disc reader is not configured")
 var ErrReadUnavailable = errors.New("disc title reading is not implemented")
 var ErrInsufficientStagingSpace = errors.New("insufficient staging disk space")
+var ErrDiscAlreadyStaged = errors.New("disc is already present in the processing queue")
 
 type Drive struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	MediaPresent bool   `json:"media_present"`
 	VolumeName   string `json:"volume_name"`
+	MediaID      string `json:"-"`
 }
 
 type Title struct {
@@ -43,6 +45,10 @@ type Reader interface {
 	ListDrives(context.Context) ([]Drive, error)
 	Inspect(context.Context, Drive) (ReadResult, error)
 	Read(context.Context, Drive, string, ProgressFunc) (ReadResult, error)
+}
+
+type SelectedTitleReader interface {
+	ReadSelected(context.Context, Drive, string, ProgressFunc, []string) (ReadResult, error)
 }
 
 type UnavailableReader struct{}

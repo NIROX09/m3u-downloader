@@ -1,11 +1,17 @@
 # Plex Media Manager – Disc-Digitalisierung Handoff
 
-Stand: 2026-11-27
+Stand: 2026-12-02 23:39:28 CET (UTC+01:00)
 
 Dieses Dokument hält Anforderungen, implementierten Grundstand und den weiteren
 Entwicklungsablauf für den Branch `Bluray` fest. Vor Änderungen den aktuellen
 Quellcode, Branch, Laufwerkszustand und verfügbare Temp-/NAS-Kapazität erneut
 prüfen. Geheimnisse und Kennwörter gehören weder hierher noch in Logs.
+
+**Aktueller Stand (2026-12-02):** Maßgeblich sind die weiterhin geltenden
+Toolvorgaben im Kapitel „Aktualisierung 2026-11-29 – lizenzierte
+MakeMKV-Umgebung“ und der neueste Implementierungs- und Betriebsstand am
+Dokumentende. Ältere FreeMKV-Abschnitte und Betriebsstände sind historische
+Aufzeichnungen, keine Anweisungen zur weiteren Nutzung.
 
 ## Ziel
 
@@ -165,9 +171,9 @@ Für die spätere Bibliotheksablage gelten die vorhandenen Namenskonventionen:
 - Ein einzelner Dateizugriff auf 2 KiB von `VTS_06_1.VOB` wurde von Windows mit
   „Kopierschutzfehler – Lesen ist fehlgeschlagen, weil der Sektor verschlüsselt
   ist“ abgewiesen. `ffprobe` konnte daher ebenfalls keine Stream-Metadaten
-  liefern. Es wurden keine Dateien geschrieben oder weiter gelesen. Auf dieser
-  Disc ist kein Lese-/Staging-Test möglich, ohne einen Schutzmechanismus zu
-  umgehen; das muss zukünftig nachgerüstet werden. Es handelt sich jedoch nicht um ein umgehen von Grenzen sondern die nutzung verfügbarer legaler Tools wie freeMKV bis die erste Wahl makeMKV wieder voll funktionsfähig ist.
+  liefern. Es wurden keine Dateien geschrieben oder weiter gelesen. Die frühere
+  Notiz, FreeMKV als Zwischenlösung zu verwenden, ist durch die aktualisierte
+  MakeMKV-Entscheidung am Dokumentende abgelöst.
 - `ffmpeg` und `ffprobe` sind unter `C:\PlexMediaManager\tools\ffmpeg\bin`
   installiert. Auf `C:` sind rund 403 GB frei; das ist nur ein aktueller
   Systemwert, keine zugesicherte Staging-Reserve.
@@ -516,3 +522,109 @@ laufende Webserver-Binary ist veraltet und wurde nicht neu gestartet.
 - Zum aktuellen Betriebspausenstatus siehe den jüngsten Abschnitt im
   Projekt-[`HANDOFF.md`](HANDOFF.md); eine dort bereits aktive gemeinsame
   Download-/IPTV-Pause wurde nicht geändert.
+
+## Aktualisierung 2026-11-29 – lizenzierte MakeMKV-Umgebung
+
+- Der Nutzer hat eine offizielle MakeMKV-Lizenz beschafft. Für weitere Disc-
+  Arbeiten MakeMKV ausschließlich aus der installierten, lizenzierten
+  Umgebung verwenden. FreeMKV wird nicht installiert, gestartet oder in die
+  Anwendung eingebunden; vorhandene Dateien werden nicht verändert.
+- MakeMKV bleibt unverändert. Die Anwendung darf nur eine offiziell
+  dokumentierte CLI/API als externen Prozess aufrufen. Lizenzaktivierung bleibt
+  im offiziellen MakeMKV-Programm; Lizenzmaterial wird von der Integration
+  weder gelesen noch kopiert oder protokolliert. Vor Hardwarebetrieb die
+  Lizenzbedingungen für den konkreten Automatisierungsweg prüfen.
+- Priorität ist automatische Medienerkennung, ein persistenter und sicherer
+  MakeMKV-Sicherungslauf ins lokale Staging und danach ein direkter,
+  wiederaufnehmbarer NAS-Transfer ohne zusätzliche Konvertierung. Die
+  vorhandene Plex-Struktur `Movies\<Titel> (<Jahr>)\...` und
+  `Series\<Serie>\Season <Staffel>\...` bleibt verbindlich. Mehrdeutige
+  Zuordnungen warten auf manuelle Bestätigung.
+- Keine Transcode-/Optimierungsstufe zwischen Sicherung und NAS-Transfer in
+  der ersten Ausbaustufe. Erst nach bestandener Ende-zu-Ende-Abnahme darf
+  eine separate optionale Konvertierungsphase geplant werden. Sie soll eine
+  lokal geprüfte optimierte Ausgabe erzeugen und diese danach in die
+  Plex-konforme NAS-Struktur übertragen; das lokale Original bleibt bis dahin
+  erhalten.
+- Ältere FreeMKV-Implementierungs- und Testnotizen in diesem Dokument
+  beschreiben ausschließlich den damaligen Stand und sind nicht als
+  Freigabe zur weiteren Verwendung zu verstehen.
+
+## Implementierungsstand 2026-11-29
+
+- MakeMKV-only-Automation, persistente Disc-Read-Jobs, lokales Staging und der
+  direkte Transfer zur Plex-Ablage sind im Quellcode umgesetzt. Zwischen
+  Sicherung und NAS-Transfer findet bei Disc-Jobs keine zusätzliche
+  Konvertierung statt.
+- Die MakeMKV-Ausgabe wird vollständig und unverändert übernommen. Die
+  dokumentierte CLI bietet keine Auswahl einzelner Sprachspuren; daher werden
+  auch weitere von MakeMKV gelieferte Audio-/Untertitelsprachen übertragen.
+- Das Webinterface zeigt die eingelegte Disc und den aktiven Sicherungs- oder
+  Transferfortschritt. Abgeschlossene Übertragungen sind ein-/ausklappbar und
+  können aus dem Verlauf entfernt werden; offene Jobs und Disc-Deduplizierung
+  bleiben dabei erhalten.
+- Vollständige Go-Tests, `go vet` und Windows-Build waren erfolgreich. Der
+  Test mit der eingelegten Disc prüfte nur Metadaten; vollständiges Auslesen
+  und NAS-Transfer wurden nicht getestet.
+- Die Benutzerkonfiguration enthält noch keinen `[disc]`-Abschnitt. Die
+  Automation läuft daher noch nicht; aktive Prozesse und Binary blieben
+  unangetastet. Ende-zu-Ende-Abnahme und produktiver Start sind offen.
+- Eine spätere Konvertierung ist nicht implementiert und bleibt bis zur
+  erfolgreichen unveränderten Abnahme sowie einer separaten Nutzerfreigabe
+  ausgeschlossen.
+
+## Implementierungs- und Betriebsstand 2026-12-02 – 23:39:28 CET
+
+### Aktueller Funktionsstand
+
+- Disc-Auftragsgruppen sind in der aktiven Liste einklappbar; Gruppen und der
+  gesamte abgeschlossene Verlauf starten eingeklappt bzw. behalten ihren
+  Gruppenstatus über die fünfsekündige UI-Aktualisierung hinweg.
+- Einzelnes Löschen ist nur für abgeschlossene Aufträge möglich. UI-Bestätigung
+  ist erforderlich; NAS-Dateien und Manifestdateien werden nicht gelöscht.
+  Aktive und ausstehende Aufträge bleiben geschützt.
+- TheDiscDB-GraphQL-Abfragen laden die Quellgröße. Direkte M2TS-Treffer
+  benötigen Quelldateiname/Segment und eindeutige Laufzeit; wenn eine
+  DiscDB-Quellgröße vorhanden ist, muss sie exakt der STREAM-Dateigröße
+  entsprechen. MakeMKV-Ausgabegrößen werden ausdrücklich nicht mit der
+  DiscDB-Quellgröße verglichen. Identitätsgleichheit berücksichtigt außerdem
+  Quelldateiname und Extra-Kategorie.
+- DVDCompare wurde als manuelle Gegenprobe für deutsche Extras und Laufzeiten
+  bewertet. Die Quelle liefert keine verlässlichen Disc-Dateinummern und
+  Quellgrößen für automatisches Matching; eine automatische Abfrage ist wegen
+  der Nutzungs-/Robots-Einschränkungen nicht integriert.
+
+### Abnahme und Laufzeit
+
+- `go test -count=1 ./...`, `go vet ./...` und Windows-Build waren erfolgreich.
+  Die UI wurde im Browser geprüft: Gruppen lassen sich einklappen, der Zustand
+  bleibt bei Polling erhalten, und abgeschlossene Einträge zeigen eine
+  Einzel-Löschaktion.
+- Das Binary `m3u-dl.exe` wurde am 2026-12-02 um 23:25 aktualisiert. Web- und
+  Worker-Tasks `PlexMediaManager-Web` und `PlexMediaManager-Worker` laufen;
+  `/api/discs` antwortet. Das vorherige Binary liegt als
+  `m3u-dl.exe.pre-disc-management-20261202-232523` bereit.
+- Momentaufnahme vom 23:38 CET: Laufwerk `E:` meldet `TOP_GUN`; der Reader steht
+  auf `read_stopped`. Es laufen weder Disc-Reads noch Transfers. Die Queue
+  enthält 30 ausstehende Inception-Aufträge und sieben abgeschlossene Top-Gun-
+  Aufträge (IDs 50–56, `MANUAL-REREAD:9`).
+- Das Manifest
+  `C:\PlexMediaManager\temp\Discs\Top Gun Maverick-staged-2391725954\disc-manifest.json`
+  enthält die DiscDB-Quellen `00001.mpls` und `00635.m2ts` bis `00640.m2ts`.
+  Alle sieben manifestierten Zielpfade unter
+  `Z:\Top Gun Maverick (2022)` wurden geprüft und sind vorhanden. Die
+  Inception-Aufträge blieben unverändert.
+
+### Offene Anforderungen und Betriebsgrenzen
+
+- Es findet weiterhin keine Konvertierung zwischen MakeMKV-Sicherung und
+  NAS-Transfer statt. Eine Konvertierungsentwicklung bleibt bis zur separaten
+  Freigabe des Nutzers gesperrt.
+- Der Nutzerwunsch, nur deutsche und englische Sprachen zu übertragen, ist
+  noch nicht erfüllt: MakeMKV-Ausgaben werden vollständig übernommen, ohne
+  Sprachfilter. Die dokumentierte CLI bietet derzeit keine Auswahl einzelner
+  Audio-/Untertitelspuren; vor Änderungen muss eine unterstützte, lizenzierte
+  Schnittstelle verifiziert werden.
+- Vor dem nächsten Hardware-Read den Laufwerkszustand erneut prüfen. Trotz
+  sichtbarer `TOP_GUN`-Disc keinen neuen Lesevorgang ohne entsprechenden
+  Auftrag starten; keine ausstehenden Inception-Aufträge nebenbei verändern.

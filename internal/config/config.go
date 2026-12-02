@@ -41,14 +41,14 @@ type Config struct {
 		ReconnectIntervalSeconds int    `toml:"reconnect_interval_seconds"`
 	} `toml:"nas"`
 	Disc struct {
-		Enabled        bool   `toml:"enabled"`
-		Drive          string `toml:"drive"`
-		StagingDir     string `toml:"staging_dir"`
-		FileProcessing struct {
-			Provider       string `toml:"provider"`
-			FreeMKVPath    string `toml:"freemkv_path"`
-			TimeoutSeconds int    `toml:"timeout_seconds"`
-		} `toml:"file_processing"`
+		Enabled                    bool   `toml:"enabled"`
+		Drive                      string `toml:"drive"`
+		StagingDir                 string `toml:"staging_dir"`
+		MakeMKVPath                string `toml:"makemkv_path"`
+		EpisodeMatchPath           string `toml:"episode_match_path"`
+		EpisodeMatchTimeoutSeconds int    `toml:"episode_match_timeout_seconds"`
+		ReadTimeoutSeconds         int    `toml:"read_timeout_seconds"`
+		PollIntervalSeconds        int    `toml:"poll_interval_seconds"`
 	} `toml:"disc"`
 	Mediathek struct {
 		Enabled           bool   `toml:"enabled"`
@@ -129,19 +129,26 @@ func (c *Config) Validate() error {
 	if c.NAS.ReconnectIntervalSeconds == 0 {
 		c.NAS.ReconnectIntervalSeconds = 60
 	}
-	if c.Disc.FileProcessing.Provider == "" {
-		if strings.TrimSpace(c.Disc.FileProcessing.FreeMKVPath) != "" {
-			c.Disc.FileProcessing.Provider = "freemkv"
-		} else {
-			c.Disc.FileProcessing.Provider = "ffmpeg"
-		}
+	if c.Disc.ReadTimeoutSeconds == 0 {
+		c.Disc.ReadTimeoutSeconds = 6 * 60 * 60
 	}
-	c.Disc.FileProcessing.Provider = strings.ToLower(strings.TrimSpace(c.Disc.FileProcessing.Provider))
-	if c.Disc.FileProcessing.TimeoutSeconds == 0 {
-		c.Disc.FileProcessing.TimeoutSeconds = 6 * 60 * 60
+	if c.Disc.ReadTimeoutSeconds < 1 || c.Disc.ReadTimeoutSeconds > 24*60*60 {
+		return fmt.Errorf("disc.read_timeout_seconds must be between 1 and 86400")
 	}
-	if c.Disc.FileProcessing.TimeoutSeconds < 1 || c.Disc.FileProcessing.TimeoutSeconds > 24*60*60 {
-		return fmt.Errorf("disc.file_processing.timeout_seconds must be between 1 and 86400")
+	if c.Disc.PollIntervalSeconds == 0 {
+		c.Disc.PollIntervalSeconds = 5
+	}
+	if c.Disc.PollIntervalSeconds < 1 || c.Disc.PollIntervalSeconds > 300 {
+		return fmt.Errorf("disc.poll_interval_seconds must be between 1 and 300")
+	}
+	if c.Disc.EpisodeMatchTimeoutSeconds == 0 {
+		c.Disc.EpisodeMatchTimeoutSeconds = 45 * 60
+	}
+	if c.Disc.EpisodeMatchTimeoutSeconds < 1 || c.Disc.EpisodeMatchTimeoutSeconds > 6*60*60 {
+		return fmt.Errorf("disc.episode_match_timeout_seconds must be between 1 and 21600")
+	}
+	if strings.TrimSpace(c.Disc.EpisodeMatchPath) != "" && !filepath.IsAbs(c.Disc.EpisodeMatchPath) {
+		return fmt.Errorf("disc.episode_match_path must be an absolute path")
 	}
 	if c.Mediathek.SyncIntervalHours == 0 {
 		c.Mediathek.SyncIntervalHours = 6
@@ -184,39 +191,28 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("mediathek movie and series temp paths must be different")
 		}
 	}
-	switch c.Disc.FileProcessing.Provider {
-	case "ffmpeg":
-	case "freemkv":
-		c.Disc.FileProcessing.FreeMKVPath = strings.TrimSpace(c.Disc.FileProcessing.FreeMKVPath)
-		if c.Disc.FileProcessing.FreeMKVPath == "" ||
-			!filepath.IsAbs(c.Disc.FileProcessing.FreeMKVPath) {
-			return fmt.Errorf("disc.file_processing.freemkv_path must be an absolute executable path")
-		}
-		if c.Disc.StagingDir == "" || !filepath.IsAbs(c.Disc.StagingDir) {
-			return fmt.Errorf("disc.staging_dir must be an absolute path when using FreeMKV")
-		}
+	if c.Disc.Enabled {
 		if strings.TrimSpace(c.Disc.Drive) == "" {
-			return fmt.Errorf("disc.drive must be configured when using FreeMKV")
+			return fmt.Errorf("disc.drive is required when disc.enabled is true")
+		}
+		if strings.TrimSpace(c.Disc.StagingDir) == "" || !filepath.IsAbs(c.Disc.StagingDir) {
+			return fmt.Errorf("disc.staging_dir must be an absolute path when disc.enabled is true")
+		}
+		if strings.TrimSpace(c.Disc.MakeMKVPath) == "" || !filepath.IsAbs(c.Disc.MakeMKVPath) {
+			return fmt.Errorf("disc.makemkv_path must be an absolute path when disc.enabled is true")
 		}
 		if runtime.GOOS == "windows" {
 			driveVolume := filepath.VolumeName(c.Disc.Drive)
 			stagingVolume := filepath.VolumeName(c.Disc.StagingDir)
 			if driveVolume == "" {
-				return fmt.Errorf("disc.drive must identify a Windows drive volume when using FreeMKV")
+				return fmt.Errorf("disc.drive must identify a Windows drive volume when disc.enabled is true")
 			}
 			if stagingVolume == "" || strings.HasPrefix(c.Disc.StagingDir, `\\`) {
-				return fmt.Errorf("disc.staging_dir must use a local Windows drive volume when using FreeMKV")
+				return fmt.Errorf("disc.staging_dir must use a local Windows drive volume when disc.enabled is true")
 			}
 			if strings.EqualFold(driveVolume, stagingVolume) {
 				return fmt.Errorf("disc.staging_dir must not use the configured optical-drive volume")
 			}
-		}
-	default:
-		return fmt.Errorf("disc.file_processing.provider must be ffmpeg or freemkv")
-	}
-	if c.Disc.Enabled {
-		if c.Disc.Drive == "" {
-			return fmt.Errorf("disc.drive is required when disc.enabled is true")
 		}
 		if c.Disc.StagingDir == "" {
 			return fmt.Errorf("disc.staging_dir is required when disc.enabled is true")

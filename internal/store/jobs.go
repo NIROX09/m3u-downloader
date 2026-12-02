@@ -625,30 +625,51 @@ func (s *Store) RemoveMediathekEpisodeJobs(ctx context.Context, seriesTitle stri
 	if seriesTitle == "" {
 		return 0, fmt.Errorf("series title is required")
 	}
-	query := `
-		DELETE FROM jobs
-		WHERE source=? AND kind='episode' AND status!='completed'
-		  AND source_id IN (
+	condition := `
+		source=? AND kind='episode' AND status IN ('pending','active')
+		AND source_id IN (
 		    SELECT id FROM mediathek_items
-		    WHERE content_type='series_episode' AND series_title=? COLLATE NOCASE`
-	args := []any{SourceMediathek, seriesTitle}
+		    WHERE content_type='series_episode'
+		      AND (series_title=? COLLATE NOCASE OR topic=? COLLATE NOCASE)`
+	args := []any{SourceMediathek, seriesTitle, seriesTitle}
 	if seasonNumber != nil {
 		if *seasonNumber < 0 {
 			return 0, fmt.Errorf("season number must be non-negative")
 		}
-		query += ` AND COALESCE(season_number,0)=?`
+		condition += ` AND COALESCE(season_number,0)=?`
 		args = append(args, *seasonNumber)
 	}
-	query += `)`
-	result, err := s.db.ExecContext(ctx, query, args...)
+	condition += `)`
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	affected, err := result.RowsAffected()
+	defer tx.Rollback()
+	activeArgs := append([]any{"active"}, args...)
+	activeResult, err := tx.ExecContext(ctx,
+		`UPDATE jobs SET status='cancelled',last_error='removed from Mediathek queue',queue_position=0
+		 WHERE status=? AND `+condition, activeArgs...)
 	if err != nil {
 		return 0, err
 	}
-	return int(affected), nil
+	activeCount, err := activeResult.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	pendingArgs := append([]any{"pending"}, args...)
+	pendingResult, err := tx.ExecContext(ctx,
+		`DELETE FROM jobs WHERE status=? AND `+condition, pendingArgs...)
+	if err != nil {
+		return 0, err
+	}
+	pendingCount, err := pendingResult.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(activeCount + pendingCount), nil
 }
 
 func (s *Store) DeleteCompletedJobs(ctx context.Context) (int, error) {

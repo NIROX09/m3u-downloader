@@ -124,10 +124,54 @@ CREATE TABLE IF NOT EXISTS pause_rules (
 
 CREATE TABLE IF NOT EXISTS disc_preferences (
   id   INTEGER PRIMARY KEY CHECK(id = 1),
-  mode TEXT NOT NULL CHECK(mode IN ('batch','quick'))
+  mode TEXT NOT NULL CHECK(mode IN ('batch','quick','selective'))
 );
 
 INSERT OR IGNORE INTO disc_preferences(id, mode) VALUES (1, 'batch');
+
+CREATE TABLE IF NOT EXISTS disc_title_previews (
+  disc_key       TEXT PRIMARY KEY,
+  drive_id       TEXT NOT NULL,
+  volume_name    TEXT NOT NULL DEFAULT '',
+  media_type     TEXT NOT NULL DEFAULT 'unknown'
+                 CHECK(media_type IN ('dvd','bluray','unknown')),
+  titles_json    TEXT NOT NULL,
+  recognition_json TEXT NOT NULL DEFAULT '',
+  selected_json  TEXT NOT NULL DEFAULT '[]',
+  metadata_only  INTEGER NOT NULL DEFAULT 0 CHECK(metadata_only IN (0,1)),
+  status         TEXT NOT NULL CHECK(status IN ('awaiting_selection','selected','reading')),
+  last_error     TEXT NOT NULL DEFAULT '',
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS disc_read_jobs (
+  disc_key       TEXT PRIMARY KEY,
+  drive_id       TEXT NOT NULL,
+  volume_name    TEXT NOT NULL DEFAULT '',
+  media_type     TEXT NOT NULL DEFAULT 'unknown'
+                 CHECK(media_type IN ('dvd','bluray','unknown')),
+  status         TEXT NOT NULL CHECK(status IN ('reading','staged','failed')),
+  phase          TEXT NOT NULL DEFAULT 'inspect',
+  progress_bytes INTEGER NOT NULL DEFAULT 0,
+  total_bytes    INTEGER NOT NULL DEFAULT 0,
+  last_error     TEXT NOT NULL DEFAULT '',
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS disc_reread_requests (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  disc_key            TEXT NOT NULL UNIQUE,
+  drive_id            TEXT NOT NULL,
+  request_type        TEXT NOT NULL DEFAULT 'read' CHECK(request_type IN ('read','metadata')),
+  expected_media_id   TEXT NOT NULL DEFAULT '',
+  volume_name         TEXT NOT NULL DEFAULT '',
+  status              TEXT NOT NULL CHECK(status IN ('pending','active','completed','failed')),
+  last_error          TEXT NOT NULL DEFAULT '',
+  created_at          INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS disc_jobs (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,6 +187,9 @@ CREATE TABLE IF NOT EXISTS disc_jobs (
   series_title    TEXT NOT NULL DEFAULT '',
   season_number   INTEGER,
   episode_number  INTEGER,
+  recognition_json TEXT NOT NULL DEFAULT '',
+  excluded        INTEGER NOT NULL DEFAULT 0 CHECK(excluded IN (0,1)),
+  manifest_path   TEXT NOT NULL DEFAULT '',
   source_path     TEXT NOT NULL,
   dest_path       TEXT NOT NULL DEFAULT '',
   status          TEXT NOT NULL CHECK(status IN ('pending','active','failed','cancelled','completed')),
@@ -155,6 +202,11 @@ CREATE TABLE IF NOT EXISTS disc_jobs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_disc_jobs_status ON disc_jobs(status, created_at, id);
+
+CREATE TABLE IF NOT EXISTS app_preferences (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 
 -- Series the user has queued in full. The catalog refresh fetches fresh
 -- get_series_info for each row, diffs against the cached episodes, and

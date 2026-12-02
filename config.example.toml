@@ -56,17 +56,14 @@ check_interval_seconds = 30
 reconnect_interval_seconds = 60
 
 [disc]
-# Disc support is not enabled until a compatible reader is configured.
+# Automatic reading uses the installed, licensed MakeMKV application.
 enabled = false
 drive = "E:"
 staging_dir = "C:\\PlexMediaManager\\temp\\Discs"
-
-[disc.file_processing]
-# File processor for already-staged local media files. FreeMKV is an optional,
-# file-only alternative; it never receives an optical-drive or image source.
-provider = "freemkv"
-# Set to the absolute path of the verified official FreeMKV CLI executable.
-# No key-source or drive options are passed.
-freemkv_path = "C:\\PlexMediaManager\\tools\\freemkv\\freemkv.exe"
-# Maximum time for one FreeMKV file remux (1 second to 24 hours).
-timeout_seconds = 21600
+makemkv_path = "C:\\Program Files (x86)\\MakeMKV\\makemkvcon64.exe"
+read_timeout_seconds = 21600
+poll_interval_seconds = 5
+# Optional read-only episode suggestions; the CLI uses EPISODEMATCH_TMDB_API_KEY
+# from the service environment. It never renames or tags files from this app.
+episode_match_path = "C:\\PlexMediaManager\\tools\\EpisodeMatch\\EpisodeMatch-CLI-v0.12.2-win64\\episodematch.exe"
+episode_match_timeout_seconds = 2700

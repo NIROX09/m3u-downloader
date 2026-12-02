@@ -613,6 +613,11 @@ func TestRemoveMediathekEpisodeJobsAndDeleteCompletedJobs(t *testing.T) {
 	if err := s.CompleteJob(ctx, jobIDs["show-s1-completed"]); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE mediathek_items SET series_title='',topic='Testserie'
+		WHERE external_key='show-s2-pending'`); err != nil {
+		t.Fatal(err)
+	}
 	completedIPTVID, err := s.EnqueueJob(ctx, "vod", 987, "/movies/completed.mkv")
 	if err != nil {
 		t.Fatal(err)
@@ -632,10 +637,17 @@ func TestRemoveMediathekEpisodeJobsAndDeleteCompletedJobs(t *testing.T) {
 	if status, err := s.GetJobStatus(ctx, jobIDs["show-s2-pending"]); err != nil || status != "pending" {
 		t.Fatalf("other-season job status = %q, err=%v", status, err)
 	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE jobs SET status='active' WHERE id=?`,
+		jobIDs["show-s2-pending"]); err != nil {
+		t.Fatal(err)
+	}
 
 	removed, err = s.RemoveMediathekEpisodeJobs(ctx, "Testserie", nil)
 	if err != nil || removed != 1 {
 		t.Fatalf("removed Mediathek series jobs = %d, err=%v; want 1", removed, err)
+	}
+	if status, err := s.GetJobStatus(ctx, jobIDs["show-s2-pending"]); err != nil || status != "cancelled" {
+		t.Fatalf("active topic-matched job status = %q, err=%v; want cancelled", status, err)
 	}
 	if status, err := s.GetJobStatus(ctx, jobIDs["other-show-pending"]); err != nil || status != "pending" {
 		t.Fatalf("other-series job status = %q, err=%v", status, err)

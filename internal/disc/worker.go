@@ -13,34 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Thiritin/m3u-downloader/internal/remux"
 	"github.com/Thiritin/m3u-downloader/internal/store"
 )
-
-type Processor interface {
-	Process(ctx context.Context, source, destination string) error
-}
-
-type ProcessorFunc func(ctx context.Context, source, destination string) error
-
-func (fn ProcessorFunc) Process(ctx context.Context, source, destination string) error {
-	return fn(ctx, source, destination)
-}
-
-type FFmpegProcessor struct{}
-
-func (FFmpegProcessor) Process(ctx context.Context, source, destination string) error {
-	if err := remux.EnsureFFmpeg(); err != nil {
-		return err
-	}
-	return remux.ToMKV(ctx, source, destination)
-}
 
 type Worker struct {
 	Store            *store.Store
 	MoviesDir        string
 	SeriesDir        string
-	Processor        Processor
 	DestinationCheck func(kind string) error
 	PollInterval     time.Duration
 	Logger           *slog.Logger
@@ -119,6 +98,17 @@ func (w *Worker) processClaimed(parent context.Context, job store.DiscJobRow) er
 		}
 		return err
 	}
+	if job.ManifestPath != "" {
+		if err := UpdateTransferredDiscManifest(
+			job.ManifestPath, job.SourcePath, job.DestPath, discMappingFromJob(job),
+		); err != nil {
+			failErr := w.Store.FailDiscJob(parent, job.ID, err.Error())
+			if failErr != nil && !errors.Is(failErr, store.ErrDiscJobNotEditable) {
+				return fmt.Errorf("update disc manifest (%v), then mark failed: %w", err, failErr)
+			}
+			return fmt.Errorf("update disc manifest after transfer: %w", err)
+		}
+	}
 	if err := w.Store.CompleteDiscJob(parent, job.ID); err != nil {
 		failErr := w.Store.FailDiscJob(parent, job.ID, err.Error())
 		if failErr != nil && !errors.Is(failErr, store.ErrDiscJobNotEditable) {
@@ -128,10 +118,6 @@ func (w *Worker) processClaimed(parent context.Context, job store.DiscJobRow) er
 	}
 	if err := os.Remove(job.SourcePath); err != nil {
 		w.log().Warn("could not remove staged source after successful transfer", "path", job.SourcePath, "err", err)
-	}
-	if err := os.Remove(job.SourcePath + ".processed.mkv"); err != nil {
-		w.log().Warn("could not remove local processed source after successful transfer",
-			"path", job.SourcePath+".processed.mkv", "err", err)
 	}
 	return nil
 }
@@ -194,45 +180,6 @@ func (w *Worker) process(ctx context.Context, job store.DiscJobRow) error {
 		}
 	}
 
-	processedPath := job.SourcePath + ".processed.mkv"
-	processedInfo, statErr := os.Stat(processedPath)
-	hasProcessedFile := statErr == nil && processedInfo.Mode().IsRegular() && processedInfo.Size() > 0
-	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("inspect local remux output: %w", statErr)
-	}
-	if !hasProcessedFile {
-		if statErr == nil {
-			if err := os.Remove(processedPath); err != nil {
-				return fmt.Errorf("remove invalid local remux output: %w", err)
-			}
-		}
-		if err := w.Store.SetDiscJobPhase(ctx, job.ID, "remux"); err != nil {
-			return err
-		}
-		processor := w.Processor
-		if processor == nil {
-			processor = FFmpegProcessor{}
-		}
-		partial := processedPath + ".part"
-		_ = os.Remove(partial)
-		if err := processor.Process(ctx, job.SourcePath, partial); err != nil {
-			_ = os.Remove(partial)
-			return fmt.Errorf("remux staged source: %w", err)
-		}
-		info, err := os.Stat(partial)
-		if err != nil {
-			return fmt.Errorf("verify remux output: %w", err)
-		}
-		if !info.Mode().IsRegular() || info.Size() <= 0 {
-			_ = os.Remove(partial)
-			return errors.New("remux produced an empty or non-regular file")
-		}
-		if err := os.Rename(partial, processedPath); err != nil {
-			_ = os.Remove(partial)
-			return fmt.Errorf("publish remux output: %w", err)
-		}
-	}
-
 	if err := os.MkdirAll(filepath.Dir(job.DestPath), 0o755); err != nil {
 		return fmt.Errorf("create destination directory: %w", err)
 	}
@@ -241,7 +188,7 @@ func (w *Worker) process(ctx context.Context, job store.DiscJobRow) error {
 		if !destinationInfo.Mode().IsRegular() {
 			return fmt.Errorf("destination exists but is not a regular file: %s", job.DestPath)
 		}
-		equal, compareErr := filesEqual(processedPath, job.DestPath)
+		equal, compareErr := filesEqual(job.SourcePath, job.DestPath)
 		if compareErr != nil {
 			return fmt.Errorf("inspect existing destination: %w", compareErr)
 		}
@@ -255,16 +202,12 @@ func (w *Worker) process(ctx context.Context, job store.DiscJobRow) error {
 	if err := w.Store.SetDiscJobPhase(ctx, job.ID, "transfer"); err != nil {
 		return err
 	}
-	processedInfo, err = os.Stat(processedPath)
-	if err != nil {
-		return fmt.Errorf("processed file unavailable: %w", err)
-	}
 	if !destinationExists {
-		if err := copyAtomic(ctx, processedPath, job.DestPath, processedInfo.Size(),
+		if err := copyAtomic(ctx, job.SourcePath, job.DestPath, sourceInfo.Size(),
 			func(got, total int64) error {
 				return w.Store.UpdateDiscJobProgress(ctx, job.ID, got, total)
 			}); err != nil {
-			return fmt.Errorf("transfer remuxed file: %w", err)
+			return fmt.Errorf("transfer staged file: %w", err)
 		}
 	}
 	return nil

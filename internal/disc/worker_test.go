@@ -28,10 +28,22 @@ func TestWorkerProcessesMappedJobAndCleansStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := filepath.Join(moviesDir, "Test Movie (2024)", "Test Movie (2024).mkv")
+	manifestPath := filepath.Join(tempDir, DiscManifestFilename)
+	if err := WriteDiscManifest(manifestPath, DiscManifest{
+		Version: 1, DiscKey: "test-disc", MediaType: "dvd",
+		Files: []DiscManifestFile{{
+			OriginalFilename: "title.mkv", OriginalTitle: "Original title",
+			StagedFilename: filepath.Base(source), SizeBytes: int64(len("staged source")),
+			CurrentLocation: source, TransferStatus: "staged",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	id, err := st.CreateDiscJob(ctx, store.NewDiscJob{
 		DiscKey: "test-disc", MediaType: "dvd", Mode: "batch",
 		ItemType: "movie", Title: "Test Movie", Year: 2024,
-		SourcePath: source, DestPath: destination, TotalBytes: int64(len("staged source")),
+		ManifestPath: manifestPath, SourcePath: source, DestPath: destination,
+		TotalBytes: int64(len("staged source")),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -39,9 +51,6 @@ func TestWorkerProcessesMappedJobAndCleansStaging(t *testing.T) {
 
 	worker := &Worker{
 		Store: st, MoviesDir: moviesDir,
-		Processor: ProcessorFunc(func(ctx context.Context, _, output string) error {
-			return os.WriteFile(output, []byte("processed output"), 0o600)
-		}),
 	}
 	if err := worker.ProcessOne(ctx); err != nil {
 		t.Fatal(err)
@@ -58,8 +67,17 @@ func TestWorkerProcessesMappedJobAndCleansStaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(output) != "processed output" {
+	if string(output) != "staged source" {
 		t.Fatalf("destination content = %q", output)
+	}
+	manifest, err := ReadDiscManifest(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Files) != 1 || manifest.Files[0].CurrentLocation != destination ||
+		manifest.Files[0].TransferStatus != "transferred" ||
+		manifest.Files[0].Mapping.ItemType != "movie" {
+		t.Fatalf("transferred manifest = %+v", manifest.Files)
 	}
 	for _, path := range []string{source, source + ".processed.mkv"} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -94,13 +112,8 @@ func TestWorkerRejectsDestinationOutsideLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	processed := false
 	worker := &Worker{
 		Store: st, MoviesDir: moviesDir,
-		Processor: ProcessorFunc(func(context.Context, string, string) error {
-			processed = true
-			return nil
-		}),
 	}
 	if err := worker.ProcessOne(ctx); err == nil {
 		t.Fatal("ProcessOne unexpectedly accepted a destination outside the library root")
@@ -109,8 +122,8 @@ func TestWorkerRejectsDestinationOutsideLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if job.Status != "failed" || processed {
-		t.Fatalf("job status=%q processor called=%t", job.Status, processed)
+	if job.Status != "failed" {
+		t.Fatalf("job status=%q", job.Status)
 	}
 	if _, err := os.Stat(source); err != nil {
 		t.Fatalf("staged source was not preserved: %v", err)
@@ -136,14 +149,10 @@ func TestWorkerRecoversCompletedTransferBeforeDatabaseCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := filepath.Join(moviesDir, "Test Movie (2024)", "Test Movie (2024).mkv")
-	processed := source + ".processed.mkv"
-	if err := os.WriteFile(processed, []byte("processed output"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(destination, []byte("processed output"), 0o600); err != nil {
+	if err := os.WriteFile(destination, []byte("staged source"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	id, err := st.CreateDiscJob(ctx, store.NewDiscJob{
@@ -155,13 +164,7 @@ func TestWorkerRecoversCompletedTransferBeforeDatabaseCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	worker := &Worker{
-		Store: st, MoviesDir: moviesDir,
-		Processor: ProcessorFunc(func(context.Context, string, string) error {
-			t.Fatal("processor should not run when a complete remux already exists")
-			return nil
-		}),
-	}
+	worker := &Worker{Store: st, MoviesDir: moviesDir}
 	if err := worker.ProcessOne(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +175,7 @@ func TestWorkerRecoversCompletedTransferBeforeDatabaseCommit(t *testing.T) {
 	if job.Status != "completed" {
 		t.Fatalf("recovered job status = %q, want completed", job.Status)
 	}
-	for _, path := range []string{source, processed} {
+	for _, path := range []string{source} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("recovered staging file %q still exists or stat failed: %v", path, err)
 		}
@@ -206,12 +209,12 @@ func TestWorkerPreservesStagingWhenCancelled(t *testing.T) {
 	}
 	worker := &Worker{
 		Store: st, MoviesDir: moviesDir,
-		Processor: ProcessorFunc(func(context.Context, string, string) error {
+		DestinationCheck: func(string) error {
 			if err := st.CancelDiscJob(ctx, id); err != nil {
 				t.Fatal(err)
 			}
 			return errors.New("processing cancelled")
-		}),
+		},
 	}
 	if err := worker.ProcessOne(ctx); err != nil {
 		t.Fatal(err)

@@ -1,11 +1,11 @@
 # Plex Media Manager – Disc-Digitalisierung: Copilot-Implementierungs-Handoff
 
-Stand: 2026-11-27  
+Stand: 2026-12-02 23:39:28 CET (UTC+01:00)
 Ziel-Branch: `Bluray`  
 Repository: `C:\PlexMediaManager\tools\m3u-downloader`  
 Ausgangsdokument: `HANDOFF-Bluray.md`
 
-> Dieses Dokument ist ein Arbeitsauftrag für GitHub Copilot Agent in VS Code. Es ergänzt das bestehende Handoff und ersetzt es nicht. Vor Änderungen den tatsächlichen Repository-, Branch-, Prozess-, Laufwerks- und Speicherzustand prüfen. Keine Geheimnisse, Lizenzschlüssel oder Tokens in Dateien, Logs oder Git eintragen.
+> Dieses Dokument ist ein Arbeitsauftrag für GitHub Copilot Agent in VS Code. Es ergänzt das bestehende Handoff und ersetzt es nicht. Vor Änderungen den tatsächlichen Repository-, Branch-, Prozess-, Laufwerks- und Speicherzustand prüfen. Keine Geheimnisse, Lizenzschlüssel oder Tokens in Dateien, Logs oder Git eintragen. **Der aktuelle Implementierungs- und Betriebsstand steht im Kapitel 2026-12-02 am Dokumentende von `HANDOFF-Bluray.md`; die MakeMKV-Leitentscheidung vom 2026-11-29 bleibt verbindlich. Ältere FreeMKV-Angaben und Betriebsstände sind historisch.**
 
 ---
 
@@ -64,7 +64,7 @@ Diese Angaben sind historische Zustandsinformationen und müssen vor jeder Aktio
 | HandBrake CLI + GUI | Optionales Transcoding-Backend und reproduzierbare Presets | Open Source; verarbeitet unterstützte Dateien/Disc-Backups, umgeht keinen Kopierschutz |
 | MKVToolNix (`mkvmerge`, `mkvextract`, `mkvpropedit`) | MKV-Muxing, Track-/Kapitelverwaltung | Open Source; Blu-ray-Kapitel-Lesen nur von unverschlüsselten Blu-rays |
 | MediaInfo CLI | Technische Vorher-/Nachher-Metadaten | Open Source; Qualitätskontrolle |
-| freeMKV | Übertragen der Daten von den Discs | offiziell lizensiertes Tool zum lesen und sichern von lizenzierten Discs. Lizenzdatei für Kopierschutz liegt in "C:\PlexMediaManager\tools\freemkv\keydb\keydb.cfg" |
+| MakeMKV | Disc-Sicherung in der vom Programm unterstützten Ausgabe | Vom Nutzer offiziell lizenziert; ausschließlich unverändert aus der lokalen Installation und über dokumentierte Schnittstellen einbinden. Keine Lizenzdaten auslesen oder protokollieren. |
 
 Offizielle Projektquellen:
 
@@ -72,7 +72,7 @@ Offizielle Projektquellen:
 - FFmpeg: https://ffmpeg.org/documentation.html
 - MKVToolNix: https://mkvtoolnix.download/ und https://mkvtoolnix.download/doc/
 - MediaInfo: https://github.com/MediaArea/MediaInfo
-- freeMKV: https://github.com/freemkv/freemkv
+- MakeMKV: https://www.makemkv.com/
 
 ### 3.2 Windows-Installation über winget
 
@@ -128,11 +128,11 @@ Nicht verfügbare Programme als optional/nicht installiert kennzeichnen. Die Anw
 - Tool-Versionen und erkannte Features beim Start/Health-Status verfügbar machen.
 - Fehlende Tools mit einem konkreten, nicht fatalen Status melden, sofern die jeweilige Funktion optional ist.
 
-## 4. Reader-Integration: bewusst noch kein konkreter Vendor
+## 4. Reader-Integration: frühere Annahme (durch Aktualisierung abgelöst)
 
-Es liegt derzeit kein verifizierter Vendor, kein SDK und keine offizielle Integrationsdokumentation vor. Copilot darf keinen Anbieter, keine Lizenz oder API erfinden und keine inoffizielle Entschlüsselungsbibliothek als Ersatz einsetzen.
+Der aktuelle Reader-Kandidat ist die vom Nutzer lizenzierte MakeMKV-Installation. Die folgenden allgemeinen Schutzvorgaben bleiben gültig; die damalige Annahme, dass noch kein konkreter Vendor vorliegt, ist abgelöst. Nur eine offiziell dokumentierte Schnittstelle der unveränderten Installation verwenden.
 
-Bis zur Vorlage einer autorisierten Runtime gilt:
+Bis die dokumentierte und lizenzierte MakeMKV-Automatisierung verifiziert ist, gilt:
 
 - `UnavailableReader` bleibt der sichere Default.
 - Unverschlüsselte/normal zugängliche Dateien und Disc-Backups können über die vorhandenen Verarbeitungskomponenten analysiert und verarbeitet werden.
@@ -140,9 +140,9 @@ Bis zur Vorlage einer autorisierten Runtime gilt:
 - Der UI-Status soll `Reader runtime not configured` bzw. `Protected/unsupported media – authorized reader required` unterscheiden, sofern der Reader eine solche Information legal und verlässlich liefert.
 - Nicht aus einem allgemeinen Windows-I/O-Fehler eigenständig auf CSS/AACS/BD+ schließen. Fehlerursache nur so konkret darstellen, wie sie vom Betriebssystem bzw. freigegebenen Reader gemeldet wird.
 
-### 4.1 Späterer Vendor-Adapter
+### 4.1 MakeMKV-Adapter
 
-Erst nach Bereitstellung offizieller Unterlagen durch den Nutzer:
+Vor und während der Integration:
 
 1. Vendor, Produkt, SDK-/CLI-Version, Windows-Version/Architektur und offizielle Integrationsdokumentation erfassen.
 2. Explizite Lizenzbedingungen und erlaubte Nutzung für Disc-Backup/Extraktion, nicht nur Wiedergabe, verifizieren lassen.
@@ -307,7 +307,7 @@ Copilot muss:
 
 - Schutzmechanismen umgehen, entschlüsseln oder deaktivieren;
 - CSS-/AACS-/BD+-Schlüssel oder Schlüsseldateien beschaffen, generieren oder einbauen;
-- libdvdcss, MakeMKV, AnyDVD, modifizierte libbluray-Builds oder ähnliche Komponenten als Umgehungsweg installieren/integrieren;
+- FreeMKV, AnyDVD, modifizierte libbluray-Builds oder ähnliche Komponenten als Ersatz installieren/integrieren; MakeMKV ausschließlich als unveränderte, offiziell lizenzierte und dokumentiert angebundene Runtime verwenden;
 - Anleitungen oder Skripte für das Umgehen von Disc-Schutzmaßnahmen hinzufügen;
 - Lizenzprüfungen nachbilden oder Vendor-Lizenzdateien auslesen;
 - die Chicago-Fire-DVD erneut lesen;
@@ -316,7 +316,7 @@ Copilot muss:
 - Konfigurationen mit echten Geheimnissen committen;
 - ungetestete Transcoding-Profile als verlustfrei oder HDR-sicher ausgeben.
 
-## 9. Konkreter Copilot-Arbeitsauftrag für diese Sitzung
+## 9. Konkreter Copilot-Arbeitsauftrag für diese Sitzung (historisch, abgelöst)
 
 Arbeite die Phasen in dieser Reihenfolge ab:
 
@@ -396,3 +396,81 @@ Keine Lizenzschlüssel, Tokens oder Lizenzdateien übermitteln.
   Neustart; vor einem künftigen Deployment erst Remux und möglichst den
   Transfer abschließen lassen. Aktuelle Pausenregel und Betriebsdetails:
   Projekt-[`HANDOFF.md`](HANDOFF.md).
+
+## Aktualisierung 2026-11-29 – neuer maßgeblicher Arbeitsauftrag
+
+Der Nutzer hat eine offizielle MakeMKV-Lizenz beschafft. Der frühere
+FreeMKV-Zwischenplan und dessen Freigaben sind abgelöst:
+
+- FreeMKV weder verwenden noch installieren, starten oder als Fallback
+  einrichten. Bestehende Dateien nicht verändern oder entfernen.
+- MakeMKV-Programm, Bibliotheken und Lizenzumgebung nicht verändern. Nur die
+  offizielle, dokumentierte CLI/API der lokal installierten und lizenzierten
+  MakeMKV-Version als externen Prozess aufrufen. Keine GUI-Automation,
+  Reverse-Engineering, Hooks oder Eingriffe in die Lizenzprüfung.
+- Zuerst automatische Disc-Einlege-/Wechselerkennung, deduplizierte
+  persistente Jobs, unveränderte MakeMKV-Sicherung ins lokale Staging und
+  danach den direkten NAS-Transfer fertigstellen. Zwischen Sicherung und
+  Transfer keine zusätzliche Remux-/Transcode-/Konvertierungsstufe ausführen.
+- Die Ablage folgt den vorhandenen Plex-Konventionen:
+  `Movies\<Titel> (<Jahr>)\<Titel> (<Jahr>).mkv` und
+  `Series\<Serie>\Season <Staffel>\<Serie> - S<Staffel>E<Episode>.mkv`.
+  Unklare Metadaten/Zuweisungen müssen vor der finalen Ablage manuell
+  bearbeitbar sein; nichts erraten.
+- NAS-Ausfall, Prozessabbruch oder Neustart dürfen die lokale Sicherung nicht
+  verlieren. Transfer atomar und wiederaufnehmbar gestalten; Quelle erst nach
+  erfolgreicher Prüfung und persistiertem Abschluss löschen. MakeMKV-Fehler
+  oder fehlende Lizenz/runtime müssen explizit angezeigt werden.
+- Die optionale speichereffiziente Konvertierung ist ein späteres, separates
+  Vorhaben. Erst nach bestandener Ende-zu-Ende-Abnahme der unveränderten
+  Sicherung und des NAS-Transfers planen und testen. Dann die optimierte Datei
+  lokal validieren und in die Plex-konforme NAS-Struktur übertragen; bis zum
+  erfolgreichen Abschluss bleibt das Staging-Original erhalten.
+- Erst Repository, Branch, Konfiguration, laufende Prozesse, Laufwerk,
+  Staging-Platz und NAS nur lesend prüfen. Kein aktives Binary deployen und
+  keine Dienste neu starten. Automationsumfang und Lizenzbedingungen vor
+  Hardwaretests anhand offizieller Dokumentation verifizieren.
+
+Der FreeMKV-Interimsplan ist historisch und nicht mehr maßgeblich. Für aktuelle
+Prioritäten und Abnahmekriterien gelten `HANDOFF-Bluray.md` und dessen neuester
+Implementierungs- und Betriebsstand.
+
+## Implementierungsstand 2026-11-29
+
+- Die MakeMKV-only-Disc-Pipeline ist im Quellcode umgesetzt: automatische
+  Laufwerkserkennung, persistente/deduplizierte Read-Jobs, lokales Staging,
+  Plex-Zuordnung und direkter NAS-Transfer ohne zusätzliche Konvertierung.
+  MakeMKV selbst bleibt unverändert; FreeMKV wird nicht mehr vom Anwendungscode
+  verwendet.
+- Die Ausgabe wird vollständig übernommen; Sprachestags filtern oder prüfen
+  wir nicht mehr. Die dokumentierte MakeMKV-CLI hat keinen Schalter zur Auswahl
+  einzelner Audio-/Untertitelspuren.
+- Der Discs-Tab enthält Live-Status für Laufwerk, Sicherung/Transfer und
+  Fortschritt sowie einen ein-/ausklappbaren Verlauf abgeschlossener
+  Übertragungen. Der Clear-Endpunkt löscht nur abgeschlossene Jobdatensätze.
+- `go test ./... -count=1`, `go vet ./...` und ein temporärer Windows-Build
+  waren erfolgreich. Der Hardwaretest prüfte nur Disc-Metadaten. Es gab keinen
+  vollständigen MakeMKV-Titel-Read und keinen NAS-Transfer.
+- Die vorhandene Benutzerkonfiguration hat noch keinen `[disc]`-Abschnitt;
+  Disc-Automation ist nicht aktiviert. Vorhandene Prozesse und Binary wurden
+  nicht verändert. Produktiver Start und Ende-zu-Ende-Abnahme sind offen.
+- Konvertierung ist nicht implementiert und darf erst nach erfolgreicher
+  Abnahme und separater Freigabe des Nutzers begonnen werden.
+
+## Aktueller Implementierungs- und Betriebsstand 2026-12-02 – 23:39:28 CET
+
+- Für den vollständigen Status, die geprüften NAS-Zielpfade, Queue-Zahlen,
+  offene Sprachfilter-Anforderung und Validierungsdetails siehe
+  `HANDOFF-Bluray.md`, Kapitel „Implementierungs- und Betriebsstand
+  2026-12-02 – 23:39:28 CET“.
+- Zuletzt geprüft: Branch `Bluray`; `m3u-dl.exe` aktualisiert; Web- und
+  Worker-Tasks laufen. Laufwerk `E:` meldet `TOP_GUN`, Reader `read_stopped`,
+  keine aktiven Reads oder Transfers. Die sieben Top-Gun-Aufträge sind
+  abgeschlossen; 30 ausstehende Inception-Aufträge bleiben unberührt.
+- Disc-Auftragsgruppen sind einklappbar und abgeschlossene Einträge einzeln
+  löschbar, ohne NAS-Dateien oder Manifest zu entfernen. TheDiscDB-M2TS-
+  Matches prüfen die bekannte Quellgröße zusätzlich zu Quelle, Segment und
+  eindeutiger Laufzeit.
+- Keine Transcodierung vor NAS-Transfer. Der gewünschte Filter auf Deutsch und
+  Englisch ist weiterhin offen; MakeMKV-Ausgaben werden derzeit vollständig
+  übernommen.

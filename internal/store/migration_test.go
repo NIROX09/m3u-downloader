@@ -147,7 +147,7 @@ func TestOpenMigratesDiscMappingMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, column := range []string{"parent_title", "extra_scope", "extra_category"} {
+	for _, column := range []string{"parent_title", "extra_scope", "extra_category", "recognition_json"} {
 		if !columns[column] {
 			t.Errorf("disc_jobs table is missing migrated %s column", column)
 		}

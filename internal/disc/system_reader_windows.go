@@ -43,11 +43,12 @@ func (systemReader) ListDrives(ctx context.Context) ([]Drive, error) {
 
 		volumeName := make([]uint16, 261)
 		fileSystemName := make([]uint16, 32)
+		var volumeSerial uint32
 		err = windows.GetVolumeInformation(
 			rootPointer,
 			&volumeName[0],
 			uint32(len(volumeName)),
-			nil,
+			&volumeSerial,
 			nil,
 			nil,
 			&fileSystemName[0],
@@ -61,6 +62,7 @@ func (systemReader) ListDrives(ctx context.Context) ([]Drive, error) {
 		case err == nil:
 			drive.MediaPresent = true
 			drive.VolumeName = windows.UTF16ToString(volumeName)
+			drive.MediaID = fmt.Sprintf("%s:%08X:%s", drive.ID, volumeSerial, drive.VolumeName)
 		case errors.Is(err, windows.ERROR_NOT_READY), errors.Is(err, windows.ERROR_NO_MEDIA_IN_DRIVE):
 		default:
 			return nil, fmt.Errorf("inspect optical drive %s: %w", drive.ID, err)

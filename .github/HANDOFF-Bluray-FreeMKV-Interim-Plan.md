@@ -1,12 +1,16 @@
-# Plex Media Manager – Zwischenplan FreeMKV → MakeMKV
+# Plex Media Manager – MakeMKV-Plan (FreeMKV-Interim-Plan abgelöst)
 
-Stand: 2026-11-27  
+Stand: 2026-11-29
 Ziel-Branch: `Bluray`  
 Repository: `C:\PlexMediaManager\tools\m3u-downloader`
 
-Dieses Dokument ergänzt die bestehenden Dateien `HANDOFF-Bluray.md`, `HANDOFF-Bluray-Copilot.md` und `HANDOFF-Bluray-Legal-Reader-Gate.md`. Es ersetzt deren Projektstand und Qualitätsanforderungen nicht. Es konkretisiert ausschließlich die vorläufige Toolstrategie und die spätere Ablösung durch MakeMKV.
+Dieses Dokument ergänzt `HANDOFF-Bluray.md` und
+`HANDOFF-Bluray-Copilot.md`. Die Abschnitte vor dem Kapitel
+„Aktualisierte Leitentscheidung 2026-11-29“ dokumentieren den früheren
+FreeMKV-Zwischenstand und sind **historisch, nicht mehr auszuführen**. Das
+aktualisierte Kapitel ist die maßgebliche Tool- und Umsetzungsentscheidung.
 
-## 1. Zielentscheidung
+## 1. Frühere Zielentscheidung (historisch, abgelöst)
 
 FreeMKV wird als **vorläufige technische Komponente** evaluiert und in die Medienverarbeitung integriert, damit die Entwicklung nicht auf die Wiederherstellung der MakeMKV-Bezahlseite warten muss. MakeMKV bleibt der bevorzugte spätere Ersatzkandidat.
 
@@ -245,7 +249,7 @@ Setze diesen Zwischenplan im Branch `Bluray` um. FreeMKV ist der erste zu evalui
 
 Arbeite zunächst Phase A ab. Nach jeder Phase Dateien, Änderungen, Testergebnisse und offene Blocker dokumentieren. Aktualisiere am Ende `.github/HANDOFF.md` und dieses Handoff mit dem tatsächlich erreichten Stand. Keine Prozesse neu starten und kein Binary deployen, ohne vorher den Nutzer einzubeziehen. Der Aktuelle stand soll immer als neues Kapitel am Ende der Handoffs angehängt werden um die Schritte nachvollziehen zu können.
 
-## Umsetzungsergebnis 2026-11-27
+## Umsetzungsergebnis 2026-11-27 (historisch)
 
 - FreeMKV `v1.8.11` ist bereits in `C:\PlexMediaManager\tools\freemkv`
   installiert. Die lokale CLI ist unsigniert, aber ihr SHA-256 stimmt mit dem
@@ -274,7 +278,7 @@ Arbeite zunächst Phase A ab. Nach jeder Phase Dateien, Änderungen, Testergebni
   bestätigt; IPTV blieb unpausiert und es waren danach keine aktiven Jobs
   gelistet. Details stehen im Projekt-[`HANDOFF.md`](HANDOFF.md).
 
-## Betriebsupdate 2026-11-27 – FreeMKV bis MakeMKV verfügbar ist
+## Betriebsupdate 2026-11-27 (historisch, FreeMKV nicht mehr verwenden)
 
 - Die Beispielkonfiguration setzt `provider = "freemkv"` mit dem verifizierten
   lokalen CLI-Pfad. Bei alten Konfigurationen ohne `freemkv_path` bleibt
@@ -289,3 +293,145 @@ Arbeite zunächst Phase A ab. Nach jeder Phase Dateien, Änderungen, Testergebni
   laufende Binary bleibt unangetastet, bis ein Remuxabschluss und möglichst
   der NAS-Transfer sicher verifiziert sind. Die derzeitige gemeinsame
   Download-/IPTV-Pause ist im Projekt-[`HANDOFF.md`](HANDOFF.md) dokumentiert.
+
+## Aktualisierte Leitentscheidung 2026-11-29
+
+Der Nutzer hat eine offizielle MakeMKV-Lizenz beschafft. Für die weitere Arbeit
+gilt ausschließlich die vom Nutzer lizenzierte, lokal installierte MakeMKV-
+Umgebung. **FreeMKV darf nicht installiert, gestartet, ausgewählt oder in die
+Disc-Pipeline eingebunden werden.** Bereits vorhandene FreeMKV-Dateien bleiben
+unangetastet; sie werden weder benötigt noch entfernt.
+
+MakeMKV wird als unveränderte externe Anwendung angebunden. Die Integration
+startet ausschließlich die offiziell dokumentierte CLI/API der installierten
+Version als separaten Kindprozess. Keine Änderung, Injektion, Patch,
+Umpackung oder Umgehung an MakeMKV-Binärdateien, Bibliotheken oder
+Lizenzmechanismen. Aktivierung und Lizenzdateien bleiben in der offiziellen
+lokalen MakeMKV-Umgebung; die Anwendung liest, kopiert oder protokolliert
+keine Lizenzgeheimnisse. Vor echtem Laufwerksbetrieb sind die Lizenzbedingungen
+für die konkrete CLI-Automatisierung und die unterstützte Plattform zu prüfen.
+
+### Zielablauf und Phasengrenze
+
+1. **Automatische Erkennung:** Den konfigurierten optischen Datenträger auf
+   Einlegen, Medienwechsel und Entnahme überwachen. Wiederholte Polling-Events
+   müssen idempotent sein und dürfen für dieselbe eingelegte Disc keine
+   parallelen oder doppelten Read-Jobs erzeugen.
+2. **Lokale Sicherung mit MakeMKV:** Nach stabiler Erkennung einen persistenten
+   Read-Job starten. Die von MakeMKV erzeugten Titeldateien werden zuerst in
+   einem temporären Verzeichnis auf dem konfigurierten lokalen Staging-Volume
+   geschrieben. Erst nach erfolgreichem MakeMKV-Abschluss, Dateiprüfung und
+   atomarer Veröffentlichung gilt die Sicherung als `staged`. In dieser ersten
+   Betriebsphase gibt es **keine zusätzliche Remux- oder Transcode-Stufe**:
+   MakeMKV-Ausgabe wird unverändert weitergereicht.
+3. **Zuordnung und Plex-Pfade:** Wo Metadaten die sichere Zuordnung belegen,
+   Plex-Pfade automatisch berechnen. Mehrdeutige Film-/Serien-/Episoden- oder
+   Extra-Zuordnungen bleiben vor dem Transfer bearbeitbar und dürfen nicht
+   durch erratene Metadaten finalisiert werden. Zielstruktur:
+   - Film: `Movies\<Titel> (<Jahr>)\<Titel> (<Jahr>).mkv`
+   - Episode: `Series\<Serie>\Season <Staffel>\<Serie> - S<Staffel>E<Episode>.mkv`
+   Abweichende von MakeMKV gelieferte Container-/Dateinamen sind nach dem
+   Mapping kontrolliert zu benennen; dabei keine Mediendaten umkodieren.
+4. **NAS-Transfer:** Die fertige lokale Sicherung ohne Konvertierung in die
+   konfigurierten Plex-Film-/Serienbibliotheken übertragen. Zuerst in eine
+   temporäre Zieldatei schreiben und nach erfolgreichem Kopieren/Prüfen atomar
+   auf den endgültigen Plex-Dateinamen umbenennen. Bei NAS-Ausfall bleibt die
+   lokale Quelle erhalten und der Transfer wiederaufnehmbar. Lokale Quelldaten
+   erst nach erfolgreichem Transfer und persistiertem Jobabschluss löschen.
+5. **Automatischer Folgezyklus:** Das Laufwerk erst freigeben und die nächste
+   Disc als lesbar melden, wenn der gewählte Betriebsmodus dies erlaubt.
+   Für den ersten durchgängigen Abnahmelauf wird die vollständige Folge
+   „Erkennung → MakeMKV-Sicherung → Staging → Plex-Zuordnung → NAS-Transfer“
+   verifiziert, bevor die nächste Disc automatisch gestartet wird.
+6. **Spätere Optimierung:** Erst wenn Erkennung, Sicherung, Wiederaufnahme,
+   Zuordnung und NAS-Transfer im unveränderten Format vollständig und
+   zuverlässig funktionieren, darf eine separate optionale
+   Transcode-/Optimierungsphase geplant und implementiert werden. Sie erzeugt
+   zunächst lokal eine optimierte Ausgabedatei, prüft diese und überträgt erst
+   danach das Ergebnis in die Plex-konforme NAS-Struktur. Die Phase erhält die
+   gestagte Originalquelle bis zur erfolgreichen Validierung und zum
+   NAS-Abschluss. Sie benötigt eigene Profile, Qualitäts- und Plex-Clienttests
+   und darf nicht stillschweigend aktiviert werden.
+
+### Umsetzung und Betrieb
+
+- Vor Implementierung Repositoryzustand, Branch, Konfiguration, laufende
+  Prozesse, Laufwerksstatus, Staging-Platz und NAS-Erreichbarkeit nur lesend
+  prüfen. Aktive Dienste nicht beenden oder aktualisieren und kein aktives
+  Binary überschreiben.
+- Bestehende `disc.Reader`, `Ingestor`, `disc_jobs`, Status-API und Plex-
+  Pfadfunktionen wiederverwenden. Fehlende Bausteine gezielt ergänzen:
+  Disc-Einlegeerkennung, persistente Read-Orchestrierung, MakeMKV-Adapter,
+  Medienzuordnung und direkte NAS-Übergabe.
+- Der aktuelle Disc-Worker remuxt vor dem Transfer. Für die erste Ausbaustufe
+  muss dieser Schritt für Disc-Jobs ausdrücklich übersprungen bzw. durch einen
+  direkten Transferpfad ersetzt werden; bestehende Workerlogik darf nicht
+  versehentlich weiterhin MKV-Remux oder Transcoding ausführen.
+- MakeMKV-Programmdatei und zugehörige installierte Komponenten bleiben
+  unverändert. Executable-Pfad explizit konfigurieren; keine zufällige
+  PATH-Auflösung. Prozess mit Context, Timeout, Exit-Code, Fortschritt,
+  begrenzter Ausgabe und sicherer Abbruchbehandlung starten; Argumente getrennt
+  übergeben, niemals Shell-Strings zusammensetzen.
+- Keine Schlüssel, Lizenzdateien oder Lizenzdaten auslesen oder in
+  Konfiguration, Logs, Handoff-Dateien oder Git speichern. Bei fehlender
+  Runtime, nicht aktiver Lizenz, nicht unterstütztem Medium oder fehlender
+  offizieller Schnittstelle klar fehlschlagen; nicht auf FreeMKV oder einen
+  anderen Reader zurückfallen.
+- Fehler, Cancel, voller Datenträger, Neustart und NAS-Ausfall dürfen niemals
+  einen unvollständigen Job als erfolgreich markieren. Read-Teilresultate
+  bleiben vom finalen Staging getrennt.
+- Automatische Erkennung und Laufwerksinventarisierung sind getrennte
+  Funktionen: die bestehende Inventarisierung beweist noch keine zuverlässige
+  Medienwechselerkennung und löst keinen Read-Job aus.
+
+### Reihenfolge und Abnahme
+
+1. Ist-Zustand gegen beide Handoffs prüfen; vorhandene Disc-Pipeline und
+   MakeMKV-Version/-Pfad ermitteln, ohne das Programm zu verändern.
+2. MakeMKV-CLI/API-Unterstützung anhand offizieller Dokumentation und
+   Lizenzumfang verifizieren. Bei nicht dokumentierter Automation stoppen,
+   nicht die GUI nachbilden oder reverse-engineeren.
+3. Erkennung, deduplizierte persistente Read-Jobs und Adapter mit Fake-Runtime
+   testen (Fehler, Cancel, Neustart, Speicherplatzmangel, doppelte Events).
+4. In der lizenzierten Umgebung mit dafür geeigneter Disc einen MakeMKV-
+   Sicherungslauf auf lokales Staging validieren.
+5. Ohne Konvertierung Plex-Zuordnung, atomaren NAS-Transfer, Wiederaufnahme
+   bei NAS-Ausfall und sichere lokale Bereinigung validieren.
+6. Erst nach erfolgreicher Ende-zu-Ende-Abnahme Schritte 1–5 dokumentieren und
+   die optionale spätere Transcodephase konkret planen. Für diese Phase noch
+   keine Encoderprofile als qualitätsgeprüft annehmen.
+
+Mindestabnahme der ersten Phase: Medienwechsel wird genau einmal erkannt;
+Sicherung wird lokal vollständig und wiederaufnehmbar abgelegt; Ausgabe bleibt
+unverändert; Plex-Ordner und Dateinamen sind korrekt oder warten auf manuelle
+Zuordnung; NAS-Transfer ist atomar; Quelle bleibt bei Fehlern erhalten; nach
+Neustart sind keine falschen Erfolgszustände vorhanden. Bestehende IPTV-
+Funktionen bleiben unverändert.
+
+## Implementierungsstand 2026-11-29
+
+- Die Disc-Pipeline verwendet im Quellcode ausschließlich die unveränderte
+  MakeMKV-CLI. Automatische Laufwerksüberwachung, persistente Read-Jobs,
+  dedupliziertes Staging und direkter NAS-Transfer ohne Disc-Remux oder
+  Transcode sind implementiert. Die bisherige FreeMKV-Anbindung wurde aus dem
+  Anwendungscode entfernt; vorhandene externe Dateien wurden nicht verändert.
+- MakeMKV-Ausgaben werden vollständig und unverändert übernommen; es gibt
+  keine Sprachprüfung oder FFprobe-Abhängigkeit mehr. Die offizielle
+  [MakeMKV-CLI-Dokumentation](https://www.makemkv.com/developers/usage.txt)
+  beschreibt für `mkv` keine Auswahl einzelner Audio-/Untertitelspuren.
+  Deshalb bleiben auch weitere von MakeMKV gelieferte Sprachen enthalten.
+- Der Discs-Tab zeigt eingelegte Disc, aktuellen Sicherungs-/Transferauftrag
+  und Fortschritt. Der Verlauf abgeschlossener Transfers lässt sich über ein
+  auf-/zuklappbares Feld ansehen und gezielt leeren; offene und wiederholbare
+  Jobs sowie Disc-Identitäten bleiben erhalten.
+- Verifiziert: `go test ./... -count=1`, `go vet ./...` und ein Windows-Build
+  in eine temporäre Datei waren erfolgreich. Der Hardwaretest hat mit der
+  eingelegten Disc die MakeMKV-Metadaten erfolgreich gelesen; es wurde kein
+  Titel extrahiert und kein NAS-Transfer ausgeführt.
+- Die lokale Standardkonfiguration enthält derzeit keinen `[disc]`-Abschnitt;
+  die Disc-Pipeline ist daher nicht aktiviert. Zwei bereits laufende
+  `m3u-dl.exe`-Prozesse blieben unangetastet, und das aktive Binary wurde nicht
+  ersetzt. Ende-zu-Ende-Abnahme und produktiver Start stehen noch aus.
+- Keine Konvertierungs-/Optimierungsstufe wurde implementiert. Sie bleibt bis
+  zur erfolgreichen unveränderten Ende-zu-Ende-Abnahme und einer separaten
+  Freigabe durch den Nutzer ausdrücklich gesperrt.

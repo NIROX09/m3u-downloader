@@ -101,8 +101,35 @@ func TestValidate_DefaultsApplied(t *testing.T) {
 	if c.Mediathek.SyncIntervalHours != 6 || c.Mediathek.WorkerConcurrency != 1 {
 		t.Errorf("Mediathek defaults: sync=%d concurrency=%d", c.Mediathek.SyncIntervalHours, c.Mediathek.WorkerConcurrency)
 	}
+	if c.Disc.EpisodeMatchTimeoutSeconds != 45*60 {
+		t.Errorf("EpisodeMatch timeout default: %d", c.Disc.EpisodeMatchTimeoutSeconds)
+	}
 	if c.Mediathek.Enabled {
 		t.Error("Mediathek must stay disabled unless explicitly enabled")
+	}
+}
+
+func TestValidate_EpisodeMatchConfiguration(t *testing.T) {
+	c := &Config{}
+	c.Provider.BaseURL = "http://x"
+	c.Provider.Username = "u"
+	c.Provider.Password = "p"
+	c.Output.MoviesDir = "/m"
+	c.Output.SeriesDir = "/s"
+	c.Disc.EpisodeMatchPath = "episodematch.exe"
+	if err := c.Validate(); err == nil {
+		t.Fatal("relative EpisodeMatch path should fail")
+	}
+
+	c.Disc.EpisodeMatchPath = filepath.Join(t.TempDir(), "episodematch.exe")
+	c.Disc.EpisodeMatchTimeoutSeconds = 6*60*60 + 1
+	if err := c.Validate(); err == nil {
+		t.Fatal("EpisodeMatch timeout above six hours should fail")
+	}
+
+	c.Disc.EpisodeMatchTimeoutSeconds = 120
+	if err := c.Validate(); err != nil {
+		t.Fatalf("valid EpisodeMatch settings: %v", err)
 	}
 }
 
@@ -159,16 +186,17 @@ func TestValidate_DiscSettings(t *testing.T) {
 
 	c.Disc.Enabled = true
 	if err := c.Validate(); err == nil {
-		t.Fatal("enabled disc settings without drive/staging path should fail")
+		t.Fatal("enabled disc settings without drive, staging, and tools should fail")
 	}
 	c.Disc.Drive = "D:"
-	c.Disc.StagingDir = "/tmp/discs"
+	c.Disc.StagingDir = filepath.Join(t.TempDir(), "discs")
+	c.Disc.MakeMKVPath = filepath.Join(t.TempDir(), "makemkvcon.exe")
 	if err := c.Validate(); err != nil {
 		t.Fatalf("valid disc settings: %v", err)
 	}
 }
 
-func TestValidate_DiscFileProcessingDefaultsAndFreeMKVPath(t *testing.T) {
+func TestValidate_DiscMakeMKVDefaultsAndConfiguration(t *testing.T) {
 	c := &Config{}
 	c.Provider.BaseURL = "http://x"
 	c.Provider.Username = "u"
@@ -178,48 +206,21 @@ func TestValidate_DiscFileProcessingDefaultsAndFreeMKVPath(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Disc.FileProcessing.Provider != "ffmpeg" || c.Disc.FileProcessing.TimeoutSeconds != 21600 {
-		t.Fatalf("file processing defaults = %+v", c.Disc.FileProcessing)
+	if c.Disc.ReadTimeoutSeconds != 21600 || c.Disc.PollIntervalSeconds != 5 {
+		t.Fatalf("disc defaults = %+v", c.Disc)
 	}
 
-	c.Disc.FileProcessing.Provider = "freemkv"
-	if err := c.Validate(); err == nil {
-		t.Fatal("expected FreeMKV configuration without an executable path to fail")
-	}
-	c.Disc.FileProcessing.FreeMKVPath = filepath.Join(t.TempDir(), "freemkv.exe")
+	c.Disc.Enabled = true
+	c.Disc.MakeMKVPath = filepath.Join(t.TempDir(), "makemkvcon.exe")
 	c.Disc.StagingDir = filepath.Join(t.TempDir(), "staging")
 	c.Disc.Drive = "E:"
 	if err := c.Validate(); err != nil {
-		t.Fatalf("valid FreeMKV configuration: %v", err)
+		t.Fatalf("valid MakeMKV configuration: %v", err)
 	}
 	if runtime.GOOS == "windows" {
 		c.Disc.StagingDir = filepath.VolumeName(c.Disc.Drive) + `\staging`
 		if err := c.Validate(); err == nil {
-			t.Fatal("expected FreeMKV staging on the optical-drive volume to fail")
+			t.Fatal("expected staging on the optical-drive volume to fail")
 		}
-	}
-
-	c.Disc.FileProcessing.Provider = "unknown"
-	if err := c.Validate(); err == nil {
-		t.Fatal("expected an unsupported file processor to fail")
-	}
-}
-
-func TestValidateSelectsFreeMKVWhenExplicitPathIsConfigured(t *testing.T) {
-	c := &Config{}
-	c.Provider.BaseURL = "http://x"
-	c.Provider.Username = "u"
-	c.Provider.Password = "p"
-	c.Output.MoviesDir = "/m"
-	c.Output.SeriesDir = "/s"
-	c.Disc.Drive = "E:"
-	c.Disc.StagingDir = filepath.Join(t.TempDir(), "staging")
-	c.Disc.FileProcessing.FreeMKVPath = filepath.Join(t.TempDir(), "freemkv.exe")
-
-	if err := c.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	if c.Disc.FileProcessing.Provider != "freemkv" {
-		t.Fatalf("provider = %q, want freemkv when its executable is configured", c.Disc.FileProcessing.Provider)
 	}
 }

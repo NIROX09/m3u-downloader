@@ -24,6 +24,7 @@ import (
 	"github.com/Thiritin/m3u-downloader/internal/remux"
 	"github.com/Thiritin/m3u-downloader/internal/service"
 	"github.com/Thiritin/m3u-downloader/internal/store"
+	"github.com/Thiritin/m3u-downloader/internal/tempcleanup"
 	"github.com/Thiritin/m3u-downloader/internal/tui"
 	"github.com/Thiritin/m3u-downloader/internal/web"
 	"github.com/Thiritin/m3u-downloader/internal/worker"
@@ -148,19 +149,7 @@ func runWeb(_ []string) error {
 	}
 	defer st.Close()
 
-	enqueueCfg := catalog.EnqueueConfig{
-		MoviesDir: cfg.Output.MoviesDir,
-		SeriesDir: cfg.Output.SeriesDir,
-	}
-	if cfg.NAS.Enabled {
-		if cfg.NAS.MoviesMount != "" {
-			enqueueCfg.MoviesDir = cfg.NAS.MoviesMount + `\`
-		}
-		if cfg.NAS.SeriesMount != "" {
-			enqueueCfg.SeriesDir = cfg.NAS.SeriesMount + `\`
-		}
-	}
-
+	enqueueCfg := enqueueConfigFor(cfg)
 	server := web.New(st, xc, enqueueCfg)
 	if cfg.Mediathek.Enabled {
 		client, err := mediathek.NewClient(cfg.Mediathek.APIURL, nil)
@@ -173,8 +162,42 @@ func runWeb(_ []string) error {
 		})
 	}
 	server.SetPauseController(pause.New(st.DB()))
+	finalMoviesDir := cfg.Output.MoviesDir
+	finalSeriesDir := cfg.Output.SeriesDir
+	if cfg.NAS.Enabled {
+		if cfg.NAS.MoviesMount != "" {
+			finalMoviesDir = cfg.NAS.MoviesMount
+		}
+		if cfg.NAS.SeriesMount != "" {
+			finalSeriesDir = cfg.NAS.SeriesMount
+		}
+	}
+	tempCleaner := &tempcleanup.Cleaner{
+		Store: st,
+		Roots: map[tempcleanup.Category]string{
+			tempcleanup.Movies: cfg.Mediathek.TempMoviePath,
+			tempcleanup.Series: cfg.Mediathek.TempSeriesPath,
+			tempcleanup.Discs:  cfg.Disc.StagingDir,
+		},
+		FinalRoots: map[tempcleanup.Category]string{
+			tempcleanup.Movies: finalMoviesDir,
+			tempcleanup.Series: finalSeriesDir,
+		},
+	}
+	server.SetTempCleaner(tempCleaner)
+	go tempCleaner.Run(context.Background(), time.Hour)
 	server.SetDiscConfig(cfg.Disc.Enabled, cfg.Disc.Drive, cfg.Disc.StagingDir)
-	server.SetDiscReader(disc.NewSystemReader())
+	server.SetDiscReader(&disc.MakeMKVReader{
+		Executable: cfg.Disc.MakeMKVPath,
+		Drive:      cfg.Disc.Drive,
+		Timeout:    time.Duration(cfg.Disc.ReadTimeoutSeconds) * time.Second,
+	})
+	if cfg.Disc.EpisodeMatchPath != "" {
+		server.SetEpisodeMatcher(&disc.EpisodeMatchRunner{
+			Executable: cfg.Disc.EpisodeMatchPath,
+			Timeout:    time.Duration(cfg.Disc.EpisodeMatchTimeoutSeconds) * time.Second,
+		})
+	}
 	return server.ListenAndServe(cfg.Web.ListenAddr)
 }
 
@@ -184,6 +207,7 @@ func runWorker(_ []string) error {
 		return err
 	}
 	defer st.Close()
+	enqueueCfg := enqueueConfigFor(cfg)
 
 	// When run interactively (a TTY on stderr) write logs to the terminal so
 	// the user sees what the worker is doing. Under launchd there's no TTY,
@@ -352,36 +376,66 @@ func runWorker(_ []string) error {
 		}()
 	}
 
-	discProcessor := disc.Processor(disc.FFmpegProcessor{})
-	if cfg.Disc.FileProcessing.Provider == "freemkv" {
-		discProcessor = disc.FreeMKVFileProcessor{
-			Executable:  cfg.Disc.FileProcessing.FreeMKVPath,
-			ReaderDrive: cfg.Disc.Drive,
-			StagingDir:  cfg.Disc.StagingDir,
-			Timeout:     time.Duration(cfg.Disc.FileProcessing.TimeoutSeconds) * time.Second,
-		}
+	makeMKVReader := &disc.MakeMKVReader{
+		Executable: cfg.Disc.MakeMKVPath,
+		Drive:      cfg.Disc.Drive,
+		Timeout:    time.Duration(cfg.Disc.ReadTimeoutSeconds) * time.Second,
 	}
 	discWorker := &disc.Worker{
 		Store:     st,
-		MoviesDir: w.FinalMoviesDir,
-		SeriesDir: w.FinalSeriesDir,
-		Processor: discProcessor,
+		MoviesDir: enqueueCfg.MoviesDir,
+		SeriesDir: enqueueCfg.SeriesDir,
 		Logger:    logger,
 	}
 	if w.NAS != nil {
 		discWorker.DestinationCheck = w.NAS.Check
 	}
+
 	go func() {
 		if err := discWorker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			logger.Error("disc worker stopped", "err", err)
 		}
 	}()
+	if cfg.Disc.Enabled {
+		ingestor := &disc.Ingestor{
+			Reader: makeMKVReader, Identifier: &disc.TheDiscDBIdentifier{},
+			Store: st, StagingDir: cfg.Disc.StagingDir,
+			MoviesDir: enqueueCfg.MoviesDir, SeriesDir: enqueueCfg.SeriesDir,
+			Logger: logger,
+		}
+		automaticReader := &disc.AutomaticReader{
+			Reader: makeMKVReader, Ingestor: ingestor, Drive: cfg.Disc.Drive,
+			PollInterval: time.Duration(cfg.Disc.PollIntervalSeconds) * time.Second,
+			Logger:       logger,
+		}
+		go func() {
+			if err := automaticReader.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Error("automatic disc reader stopped", "err", err)
+			}
+		}()
+	}
 
 	logger.Info("worker starting", "movies", cfg.Output.MoviesDir, "series", cfg.Output.SeriesDir)
 	if err := w.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
+}
+
+func enqueueConfigFor(cfg *config.Config) catalog.EnqueueConfig {
+	enqueueCfg := catalog.EnqueueConfig{
+		MoviesDir: cfg.Output.MoviesDir,
+		SeriesDir: cfg.Output.SeriesDir,
+	}
+	if cfg.NAS.Enabled {
+		if cfg.NAS.MoviesMount != "" {
+			enqueueCfg.MoviesDir = cfg.NAS.MoviesMount + `\`
+		}
+		if cfg.NAS.SeriesMount != "" {
+			enqueueCfg.SeriesDir = cfg.NAS.SeriesMount + `\`
+		}
+	}
+	return enqueueCfg
 }
 
 func lookupExt(st *store.Store, j store.JobRow) string {
